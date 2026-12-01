@@ -84,7 +84,21 @@ def baglan(mod='standalone', kurulum_yolu=None):
             raise RuntimeError(
                 'Extension baglantisi kurulamadi. OpticStudio\'da Programming > Interactive Extension\'a '
                 'basip "Waiting for connection" yazisini gordukten sonra calistir; ya da mod = "standalone" kullan.')
-        raise RuntimeError('Lisans kontrolu basarisiz (License check failed).')
+        try:
+            durum = ad(app.LicenseStatus)
+        except Exception:
+            durum = 'okunamadi'
+        try:
+            app.CloseApplication()
+        except Exception:
+            pass
+        raise RuntimeError(
+            'Lisans kontrolu basarisiz (License check failed). OpticStudio lisans durumu: %s\n'
+            'Olasi cozumler:\n'
+            '  - Acik baska OpticStudio penceresi / MATLAB baglantisi varsa kapat (lisans ayni anda\n'
+            '    acilabilecek OpticStudio sayisini sinirliyor olabilir), sonra tekrar dene.\n'
+            '  - Ya da OpticStudio\'yu ac, Programming > Interactive Extension\'a bas ve\n'
+            '    zc.baglan(\'extension\') ile acik OpticStudio\'ya baglan.' % durum)
     return app
 
 
