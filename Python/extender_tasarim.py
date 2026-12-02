@@ -112,6 +112,7 @@ AYAR = {
     "hammer_sure": 0,          # >0 ise local sonrasi Hammer [saniye]
     "cekirdek": os.cpu_count() or 4,
 
+    "baglanti_modu": "extension",  # "extension" (canli izleme) veya "standalone"
     "adim_adim": True,         # her adimda durup Enter bekle
     "cikti_klasoru": None,     # None: bu dosyanin yaninda Extender_Tasarim_Cikti
 }
@@ -722,11 +723,14 @@ def main():
     os.makedirs(klasor, exist_ok=True)
 
     print("\n%d aday denenecek: %s" % (len(adaylar), ", ".join(a["ad"] for a in adaylar)))
-    input("\n>> OpticStudio'daki ACIK SISTEM SILINECEK. Kaydettiysen ve Programming > "
-          "Interactive Extension acildiysa Enter'a bas...")
+    if AYAR["baglanti_modu"] == "extension":
+        print("\n>> OpticStudio'daki ACIK SISTEM SILINECEK, once kaydet.")
+        print(">> Sonra OpticStudio'da Programming > Interactive Extension'a bas ve pencerede")
+        print(">> 'Waiting for connection' yazisini gordukten SONRA Enter'a bas.")
+        input(">> [Enter]")
 
     from zos_baglanti import ZOSBaglanti
-    z = ZOSBaglanti(mod="extension")
+    z = ZOSBaglanti(mod=AYAR["baglanti_modu"])
     print("Baglandi: OpticStudio %s" % z.uygulama.ZOSMajorVersion)
 
     sonuclar = []

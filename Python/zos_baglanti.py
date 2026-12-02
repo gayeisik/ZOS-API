@@ -12,7 +12,7 @@ import clr
 
 
 class ZOSBaglanti:
-    def __init__(self, mod="extension", ornek=0):
+    def __init__(self, mod="extension", ornek=0, zaman_asimi=60, deneme_sayisi=3):
         self.mod = mod
 
         anahtar = winreg.OpenKey(
@@ -32,18 +32,35 @@ class ZOSBaglanti:
         import ZOSAPI  # noqa: E402
 
         self.ZOSAPI = ZOSAPI
-        self.baglanti = ZOSAPI.ZOSAPI_Connection()
+        self.uygulama = None
         if mod == "extension":
-            self.uygulama = self.baglanti.ConnectAsExtension(ornek)
+            # Extension modunda IsValidLicenseForAPI = False, OpticStudio'nun o an
+            # baglanti beklemedigi anlamina gelir (lisans sorunu degil). Kullaniciya
+            # Interactive Extension'i yeniden actirip tekrar denenir.
+            for deneme in range(1, deneme_sayisi + 1):
+                self.baglanti = ZOSAPI.ZOSAPI_Connection()
+                self.baglanti.ConnectionTimeoutSeconds = zaman_asimi
+                app = self.baglanti.ConnectAsExtension(ornek)
+                if app is not None and app.IsValidLicenseForAPI:
+                    self.uygulama = app
+                    break
+                print("\n!! Extension baglantisi kurulamadi (deneme %d/%d)." % (deneme, deneme_sayisi))
+                print("   OpticStudio'da Programming > Interactive Extension'a bas ve pencerede")
+                print("   'Waiting for connection' (Baglanti bekleniyor) yazisini gor.")
+                if deneme < deneme_sayisi:
+                    input("   Sonra Enter'a bas...")
+            if self.uygulama is None:
+                raise RuntimeError(
+                    "Interactive Extension baglantisi kurulamadi. OpticStudio'nun acik oldugunu ve "
+                    "Interactive Extension penceresinin 'Waiting for connection' durumunda oldugunu "
+                    "kontrol et; olmazsa mod='standalone' kullan.")
         else:
+            self.baglanti = ZOSAPI.ZOSAPI_Connection()
             self.uygulama = self.baglanti.CreateNewApplication()
-
-        if self.uygulama is None:
-            raise RuntimeError(
-                "OpticStudio'ya baglanilamadi. Interactive Extension modunda once "
-                "OpticStudio'da Programming > Interactive Extension'a basin.")
-        if not self.uygulama.IsValidLicenseForAPI:
-            raise RuntimeError("Lisans ZOS-API kullanimina izin vermiyor.")
+            if self.uygulama is None:
+                raise RuntimeError("OpticStudio standalone baslatilamadi.")
+            if not self.uygulama.IsValidLicenseForAPI:
+                raise RuntimeError("Lisans ZOS-API (standalone) kullanimina izin vermiyor.")
 
         self.sistem = self.uygulama.PrimarySystem
 
