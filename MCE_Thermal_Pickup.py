@@ -12,17 +12,20 @@ Ornek: Config 4 nominal (20 C), Config 5..15 farkli sicakliklar ise
     OPERAND_ROWS   = "8-25"      (ya da OPERAND_TYPES = ["THIC", "CRVT"])
 yazip calistirmak yeterli.
 
-Kullanim (Interactive Extension):
-    1) OpticStudio'da dosyayi ac, ONCE BIR KOPYASINI KAYDET.
-    2) Programming sekmesi > Interactive Extension'a tikla (bekleme moduna gecer).
-    3) python MCE_Thermal_Pickup.py
-    4) Sonucu MCE'de kontrol et, begendiysen dosyayi kaydet (veya SAVE_AT_END = True).
+Iki calisma modu var (MODE):
+  "standalone" (HIZLI, onerilen): OpticStudio arayuzu olmadan arka planda
+      INPUT_FILE'i acar, isler, OUTPUT_FILE olarak kaydeder. Orijinal dosyaya
+      dokunmaz. Sonra OUTPUT_FILE'i OpticStudio'da acarsin.
+  "extension": Acik dosya uzerinde calisir (Programming > Interactive
+      Extension'a tiklamak gerekir). Arayuzle haberlestigi icin yavastir;
+      script ekran guncellemelerini kapatarak bunu azaltir.
 
 Gerekenler: Windows, OpticStudio, Python 3 + pythonnet  (pip install pythonnet)
 """
 
 import os
 import sys
+import time
 import winreg
 
 import clr
@@ -30,6 +33,13 @@ import clr
 # =============================================================================
 # AYARLAR
 # =============================================================================
+
+# "standalone" (hizli) ya da "extension" (acik dosya uzerinde, yavas)
+MODE = "standalone"
+
+# Sadece standalone modda kullanilir.
+INPUT_FILE = r"C:\Users\...\HERE_OK_MTF_DUZELTME_OK.ZMX"
+OUTPUT_FILE = None      # None -> INPUT_FILE adinin sonuna _TPICKUP eklenir
 
 # Thermal pickup'in yapilacagi kaynak konfigurasyon (genelde nominal sicaklik).
 SOURCE_CONFIG = 4
@@ -59,8 +69,11 @@ OVERWRITE_EXISTING = True
 # True: hicbir sey degistirmez, sadece ne yapacagini listeler.
 DRY_RUN = False
 
-# True: is bitince dosyayi ayni isimle kaydeder.
+# Sadece extension modda: True ise is bitince acik dosyayi kaydeder.
 SAVE_AT_END = False
+
+# Satir listesini (tip, parametre, kaynak deger) yazdir. Kapatmak biraz hizlandirir.
+VERBOSE = True
 
 
 # =============================================================================
@@ -89,7 +102,7 @@ def parse_list(spec, n_max, exclude=None):
 
 
 def connect():
-    """Acik OpticStudio'ya Interactive Extension olarak baglanir."""
+    """MODE'a gore standalone ya da Interactive Extension baglantisi kurar."""
     key = winreg.OpenKey(winreg.ConnectRegistry(None, winreg.HKEY_CURRENT_USER),
                          r"Software\Zemax", 0, winreg.KEY_READ)
     zemax_root = winreg.QueryValueEx(key, "ZemaxRoot")[0]
@@ -105,10 +118,15 @@ def connect():
     import ZOSAPI
 
     conn = ZOSAPI.ZOSAPI_Connection()
-    app = conn.ConnectAsExtension(0)
-    if app is None:
-        raise RuntimeError("Baglanilamadi. OpticStudio'da Programming > "
-                           "Interactive Extension'a tikladin mi?")
+    if MODE == "standalone":
+        app = conn.CreateNewApplication()
+        if app is None:
+            raise RuntimeError("Standalone OpticStudio baslatilamadi.")
+    else:
+        app = conn.ConnectAsExtension(0)
+        if app is None:
+            raise RuntimeError("Baglanilamadi. OpticStudio'da Programming > "
+                               "Interactive Extension'a tikladin mi?")
     if not app.IsValidLicenseForAPI:
         raise RuntimeError("Lisans ZOS-API icin gecerli degil.")
     return ZOSAPI, conn, app, app.PrimarySystem
@@ -125,17 +143,24 @@ def thermal_solve_type(ZOSAPI):
                        "isimler: %s" % ", ".join(names))
 
 
-def set_thermal_pickup(ZOSAPI, cell, st_enum, source_cfg, row):
+_SUB_ATTR = None      # "_S_ThermalPickup" vb.; ilk hucrede bulunur
+_HAS_OPERAND = None
+
+
+def set_thermal_pickup(cell, st_enum, source_cfg, row):
+    global _SUB_ATTR, _HAS_OPERAND
     sd = cell.CreateSolveType(st_enum)
-    sub = None
-    for attr in ("_S_ThermalPickup", "_S_ConfigThermalPickup"):
-        if hasattr(sd, attr):
-            sub = getattr(sd, attr)
-            break
-    if sub is None:
-        raise RuntimeError("Solve nesnesinde thermal pickup arayuzu yok.")
+    if _SUB_ATTR is None:
+        for attr in ("_S_ThermalPickup", "_S_ConfigThermalPickup"):
+            if hasattr(sd, attr):
+                _SUB_ATTR = attr
+                break
+        if _SUB_ATTR is None:
+            raise RuntimeError("Solve nesnesinde thermal pickup arayuzu yok.")
+        _HAS_OPERAND = hasattr(getattr(sd, _SUB_ATTR), "Operand")
+    sub = getattr(sd, _SUB_ATTR)
     sub.Configuration = source_cfg
-    if hasattr(sub, "Operand"):     # bazi surumlerde var: ayni satiri gosterir
+    if _HAS_OPERAND:                # bazi surumlerde var: ayni satiri gosterir
         sub.Operand = row
     cell.SetSolveData(sd)
 
@@ -156,6 +181,66 @@ def cell_text(cell):
 
 def main():
     ZOSAPI, conn, app, TheSystem = connect()
+    try:
+        run(ZOSAPI, app, TheSystem)
+    finally:
+        if MODE == "standalone":
+            app.CloseApplication()
+
+
+def run(ZOSAPI, app, TheSystem):
+    t0 = time.time()
+    if MODE == "standalone":
+        if not os.path.isfile(INPUT_FILE):
+            raise FileNotFoundError("INPUT_FILE bulunamadi: %s" % INPUT_FILE)
+        if not TheSystem.LoadFile(INPUT_FILE, False):
+            raise RuntimeError("Dosya acilamadi: %s" % INPUT_FILE)
+
+    # Her degisiklikte sistemi/pencereleri yeniden hesaplamayi kapat
+    # (yavasligin ana sebebi bu).
+    old_update = None
+    try:
+        old_update = TheSystem.UpdateMode
+        TheSystem.UpdateMode = ZOSAPI.LensUpdateMode.None_ if hasattr(
+            ZOSAPI.LensUpdateMode, "None_") else getattr(ZOSAPI.LensUpdateMode, "None")
+    except Exception:
+        pass
+    old_show = None
+    if MODE != "standalone":
+        try:
+            old_show = app.ShowChangesInUI
+            app.ShowChangesInUI = False
+        except Exception:
+            pass
+    try:
+        apply(ZOSAPI, TheSystem)
+    finally:
+        if old_update is not None:
+            try:
+                TheSystem.UpdateMode = old_update
+            except Exception:
+                pass
+        if old_show is not None:
+            try:
+                app.ShowChangesInUI = old_show
+            except Exception:
+                pass
+
+    if not DRY_RUN:
+        TheSystem.MCE.SetCurrentConfiguration(SOURCE_CONFIG)
+        if MODE == "standalone":
+            out = OUTPUT_FILE or os.path.splitext(INPUT_FILE)[0] + "_TPICKUP.zmx"
+            TheSystem.SaveAs(out)
+            print("Kaydedildi: %s" % out)
+        elif SAVE_AT_END:
+            TheSystem.Save()
+            print("Dosya kaydedildi.")
+        else:
+            print("Degisiklikler acik dosyada. Kontrol edip OpticStudio'dan kaydet.")
+    print("Sure: %.1f s" % (time.time() - t0))
+
+
+def apply(ZOSAPI, TheSystem):
     mce = TheSystem.MCE
     n_cfg = mce.NumberOfConfigurations
     n_ops = mce.NumberOfOperands
@@ -174,17 +259,20 @@ def main():
 
     # --- secilecek satirlari belirle --------------------------------------
     sel = []
-    print("\nSatir  Tip    Param1 Param2 Param3   Kaynak(C%d)" % SOURCE_CONFIG)
+    if VERBOSE:
+        print("\nSatir  Tip    Param1 Param2 Param3   Kaynak(C%d)" % SOURCE_CONFIG)
     for r in rows:
         op = mce.GetOperandAt(r)
         typ = str(op.TypeName).strip().upper()
         if typ in excl_types or (want_types and typ not in want_types):
             continue
+        sel.append((op, r, typ))
+        if not VERBOSE:
+            continue
         src = op.GetOperandCell(SOURCE_CONFIG)
         print("%5d  %-5s  %6d %6d %6d   %s [%s]" % (
             r, typ, op.Param1, op.Param2, op.Param3,
             cell_text(src), src.GetSolveData().Type.ToString()))
-        sel.append((r, typ))
 
     print("\nKaynak config : %d" % SOURCE_CONFIG)
     print("Hedef config  : %s" % targets)
@@ -195,15 +283,15 @@ def main():
 
     # --- uygula ------------------------------------------------------------
     done, skipped, failed = 0, [], []
-    for r, typ in sel:
-        op = mce.GetOperandAt(r)
+    for op, r, typ in sel:
         for c in targets:
             cell = op.GetOperandCell(c)
-            cur = cell.GetSolveData().Type.ToString()
+            cur_sd = cell.GetSolveData()
+            cur = cur_sd.Type.ToString()
             if cur == st_name:
-                # zaten thermal pickup ise kaynagini kontrol et
+                # zaten ayni kaynaktan thermal pickup ise dokunma
                 try:
-                    if cell.GetSolveData()._S_ThermalPickup.Configuration == SOURCE_CONFIG:
+                    if getattr(cur_sd, _SUB_ATTR or "_S_ThermalPickup").Configuration == SOURCE_CONFIG:
                         continue
                 except Exception:
                     pass
@@ -217,7 +305,7 @@ def main():
                 done += 1
                 continue
             try:
-                set_thermal_pickup(ZOSAPI, cell, st_enum, SOURCE_CONFIG, r)
+                set_thermal_pickup(cell, st_enum, SOURCE_CONFIG, r)
                 new = cell.GetSolveData().Type.ToString()
                 if new != st_name:
                     failed.append((r, typ, c, "OpticStudio kabul etmedi (%s)" % new))
@@ -235,14 +323,6 @@ def main():
         print("BASARISIZ: %d  (bu operand tipi thermal pickup desteklemiyor olabilir)" % len(failed))
         for r, typ, c, msg in failed:
             print("  satir %d %-5s config %d : %s" % (r, typ, c, msg))
-
-    if not DRY_RUN:
-        TheSystem.MCE.SetCurrentConfiguration(SOURCE_CONFIG)
-        if SAVE_AT_END:
-            TheSystem.Save()
-            print("Dosya kaydedildi.")
-        else:
-            print("Degisiklikler acik dosyada. Kontrol edip OpticStudio'dan kaydet.")
 
 
 if __name__ == "__main__":
