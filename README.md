@@ -34,6 +34,7 @@ PDF rapor sayfaları).
 | Dosya | Ne yapar | Bağlantı |
 |---|---|---|
 | `Atermal_Analiz.py` | Atermalizasyonu otomatikleştirir: config seçimi, gövde TCE, kompanzatör + pickup, termal configler, merit function, DLS, clear aperture dosyası, PDF rapor. Arayüzlüdür (tkinter). | Standalone |
+| `Atermal_CA_Analizi.py` | Yalnızca analiz: `Atermal_Analiz.py`'nin ürettiği CA dosyasını (üretilecek mercek) sıcaklık aralığında inceler. Çaplar her sıcaklıkta CA değerlerinde fixed kalır; kompanzatör optimize edilir, MTF ve hareket raporlanır. Tasarımı değiştirmez, CA dosyasına dokunmaz. `Atermal_Analiz.py` ile aynı klasörde olmalı. | Standalone |
 | `MCE_Thermal_Pickup.py` | Seçilen MCE operandlarına, kaynak config'ten hedef configlere thermal pickup solve'u yazar. | Standalone veya Interactive Extension |
 | `Boresight_Focus_Analysis_2Config.py` | İki konfigürasyonlu MC dosyalarında sonsuz → yakın odak boresight kaymasını (piksel) hesaplar. MATLAB'deki `Boresight_Focus_Analysis.m`'in iki configli karşılığı. | Standalone |
 | `extender_tasarim.py` | 15–300 mm MWIR zoom objektifin önüne 2x afokal extender'ı speclerden kurar ve optimize eder (Aşama 1). Ayarlar dosyanın başındaki `AYAR` sözlüğünde. | Interactive Extension |
