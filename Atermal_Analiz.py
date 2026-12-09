@@ -51,12 +51,13 @@ NASIL ÇALIŞIR
   10. MTF (FFT, polikromatik, tüm fieldler, T ve S) her sıcaklıkta hesaplanır.
       Nominal sıcaklığa göre MTF düşüşü (mutlak ya da oransal) kullanıcının sınırını aşarsa
       uyarı verilir. İstenirse EFL / toplam boy / son boşluk tablosu eklenir.
-  11. Clear aperture: otomatik çaplı her yüzeyin tüm configlerdeki en büyük
-      yarı çapı bulunur, istenirse üretilebilirlik payı (mm veya %) YARI ÇAPA
-      eklenir ve fixed yapılır. Mekanik yarı çap = CA + chip zone. Kullanıcının
-      fixed yaptığı çaplara dokunulmaz. "<ad>_ATERMAL_CA" TEK CONFIG'li dosyadır:
-      nominal config (termal configler, MCE operandları ve diğer configlerin MF
-      satırları silinir), çapları tüm configlerin en büyük değerleri (+ pay).
+  11. Clear aperture: atermal dosyanın kopyasında, NOMİNAL tasarımda çapı fixed
+      olmayan yüzeylere OpticStudio'nun "Maximum" semi-diameter solve'u verilir:
+      çap, tüm configler içindeki en büyük yarı çap olur. Bu değere istenirse
+      üretilebilirlik payı (mm veya %) eklenir ve fixed yapılır; mekanik yarı
+      çap = CA + chip zone. Sonra yalnızca config 1 (nominal) bırakılır, diğer
+      configler, MCE operandları ve onların MF satırları silinir. Nominal
+      tasarımda fixed olan çaplara dokunulmaz. Sonuç "<ad>_ATERMAL_CA".
   12. PDF rapor + CSV tablolar.
 
 HESAPLAR
@@ -492,6 +493,16 @@ class AthermalJob:
             self.log("Dosyada tek config vardı.")
         self.log("Multi-Configuration Editor temizlendi (%d operand silindi): tek config." % n_ops)
 
+        # semi-diameters that are NOT fixed in the nominal design: these get the clear aperture later
+        lde = self.sys.LDE
+        free, fixed = [], []
+        for i in range(1, lde.NumberOfSurfaces - 1):
+            (fixed if cell_solve_name(lde.GetSurfaceAt(i).SemiDiameterCell) == "Fixed" else free).append(i)
+        self.res["sd_free"] = free
+        self.res["sd_fixed_nominal"] = fixed
+        self.log("Nominal tasarımda çapı fixed OLMAYAN yüzeyler: %s; fixed olanlar: %s" % (
+            ", ".join("S%d" % i for i in free) or "-", ", ".join("S%d" % i for i in fixed) or "-"))
+
     # ----------------------------------------------------------- TCE
     def apply_tce(self):
         lde = self.sys.LDE
@@ -589,6 +600,9 @@ class AthermalJob:
             if "Pickup" not in cell_solve_name(cell):
                 raise RuntimeError("Pickup yüzeyine solve yazılamadı.")
             self.res["comp_inserted"] = True
+            # surface numbers of the nominal design after the two insertions (new surfaces are free too)
+            self.res["sd_free"] = sorted([i + (i > a) + (i > b) for i in self.res["sd_free"]] + [comp, pick])
+            self.res["sd_fixed_nominal"] = [i + (i > a) + (i > b) for i in self.res["sd_fixed_nominal"]]
             self.res["comp_surface"] = comp
             self.res["pickup_surfaces"] = [pick]
             self.log("Kompanzatör yüzeyi S%d (eski S%d'den sonra) ve pickup yüzeyi S%d (eski S%d'den sonra, "
@@ -957,66 +971,57 @@ class AthermalJob:
 
     # ----------------------------------------------------------- clear aperture
     def make_clear_aperture(self):
+        """Copy of the athermal file -> CA file:
+        1. surfaces whose semi-diameter is not fixed in the nominal design get the "Maximum"
+           semi-diameter solve: OpticStudio sets them to their largest value over all configurations,
+        2. that value (+ margin) is made fixed, mechanical semi-diameter = CA + chip zone,
+        3. only the nominal configuration (config 1) is kept."""
         cfg = self.cfg
         mce = self.sys.MCE
         lde = self.sys.LDE
         n = lde.NumberOfSurfaces
-        ncfg = int(mce.NumberOfConfigurations)
         try:
             ap_type = enum_str(self.sys.SystemData.Aperture.ApertureType)
         except Exception:
             ap_type = ""
 
-        targets, skipped = [], []
-        for i in range(1, n - 1):
+        mce.SetCurrentConfiguration(1)
+        self.save(self.res["ca_path"])   # from here on the CA file is edited
+
+        # diameter operands of the MCE would override the LDE solve in every configuration
+        for r in range(int(mce.NumberOfOperands), 0, -1):
+            if mce_type_name(mce.GetOperandAt(r)) in MCE_REMOVE_TYPES:
+                mce.RemoveOperandAt(r)
+
+        targets, skipped = [], [(i, "nominal tasarımda fixed, dokunulmadı") for i in self.res["sd_fixed_nominal"]]
+        for i in self.res["sd_free"]:
+            if not 1 <= i <= n - 2:
+                continue
             s = lde.GetSurfaceAt(i)
             if "coordinate" in str(s.TypeName).lower():
-                continue
-            sname = cell_solve_name(s.SemiDiameterCell)
-            if sname != "Automatic":
-                skipped.append((i, "çap solve'u %s, dokunulmadı" % sname))
                 continue
             if bool(s.IsStop) and "FloatByStopSize" in ap_type:
                 skipped.append((i, "stop (Float by Stop Size), dokunulmadı"))
                 continue
             targets.append(i)
 
-        maxima = {i: (-1.0, 0) for i in targets}
-        for c in range(1, ncfg + 1):
-            mce.SetCurrentConfiguration(c)
-            self.sys.UpdateStatus()
-            for i in targets:
-                sd = float(lde.GetSurfaceAt(i).SemiDiameter)
-                if sd > maxima[i][0]:
-                    maxima[i] = (sd, c)
-        mce.SetCurrentConfiguration(1)
+        max_st = solve_type("Maximum")
+        for i in targets:
+            cell = lde.GetSurfaceAt(i).SemiDiameterCell
+            cell.SetSolveData(cell.CreateSolveType(max_st))
+            if cell_solve_name(cell) != "Maximum":
+                raise RuntimeError("S%d çapına Maximum solve'u yazılamadı (%s)." % (i, cell_solve_name(cell)))
         self.sys.UpdateStatus()
-
-        self.save(self.res["ca_path"])   # from here on the CA file is edited
-
-        # The CA file is a single-configuration design: the nominal configuration (config 1)
-        # with the largest semi-diameters of all configurations. Thermal configurations, MCE
-        # operands and merit function rows of the other configurations are removed.
-        mce.SetCurrentConfiguration(1)
-        try:
-            mce.MakeSingleConfigurationOpt(True)
-        except Exception:
-            mce.MakeSingleConfiguration()
-        while int(mce.NumberOfOperands) > 1:
-            mce.RemoveOperandAt(int(mce.NumberOfOperands))
-        if int(mce.NumberOfOperands) == 1 and mce_type_name(mce.GetOperandAt(1)) not in ("", "MOFF", "OFF"):
-            mce.RemoveOperandAt(1)
-        self.sys.UpdateStatus()
-        if int(mce.NumberOfConfigurations) != 1:
-            raise RuntimeError("CA dosyası tek config'e indirilemedi (kalan: %d)." % mce.NumberOfConfigurations)
-        self.log("CA dosyası tek config yapıldı: nominal config (%.2f °C), MCE boş." % self.res["temps"][0])
+        maxima = {i: float(lde.GetSurfaceAt(i).SemiDiameter) for i in targets}
+        self.log("%d yüzeye Maximum çap solve'u verildi (tüm %d config içinde en büyük yarı çap)." %
+                 (len(targets), int(mce.NumberOfConfigurations)))
 
         margin = float(cfg["ca_margin"])
         mtype = cfg["ca_margin_type"]
         rows = []
         for i in targets:
             s = lde.GetSurfaceAt(i)
-            mx, c = maxima[i]
+            mx = maxima[i]
             add = margin if mtype == "mm" else mx * margin / 100.0
             ca = mx + add
             s.SemiDiameterCell.MakeSolveFixed()
@@ -1035,19 +1040,34 @@ class AthermalJob:
                     self.log("S%d mekanik yarı çap (fixed, %.4f) zaten büyük, korundu." % (i, old))
                 mcell.MakeSolveFixed()
                 mcell.DoubleValue = mech_new
-            rows.append([i, str(s.Comment or ""), mx, c, self.res["temps"][c - 1], add, ca, mech_new])
+            rows.append([i, str(s.Comment or ""), mx, add, ca, mech_new])
+
+        # keep only the nominal configuration
+        mce.SetCurrentConfiguration(1)
+        try:
+            mce.MakeSingleConfigurationOpt(True)
+        except Exception:
+            mce.MakeSingleConfiguration()
+        while int(mce.NumberOfOperands) > 1:
+            mce.RemoveOperandAt(int(mce.NumberOfOperands))
+        if int(mce.NumberOfOperands) == 1 and mce_type_name(mce.GetOperandAt(1)) not in ("", "MOFF", "OFF"):
+            mce.RemoveOperandAt(1)
         self.sys.UpdateStatus()
+        if int(mce.NumberOfConfigurations) != 1:
+            raise RuntimeError("CA dosyası tek config'e indirilemedi (kalan: %d)." % mce.NumberOfConfigurations)
+
         for r in rows:
             got = float(lde.GetSurfaceAt(r[0]).SemiDiameter)
-            if abs(got - r[6]) > 1e-6:
-                raise RuntimeError("S%d clear aperture yazılamadı (istenen %.4f, okunan %.4f)." % (r[0], r[6], got))
+            if abs(got - r[4]) > 1e-6:
+                raise RuntimeError("S%d clear aperture yazılamadı (istenen %.4f, okunan %.4f)." % (r[0], r[4], got))
         self.sys.SaveAs(self.res["ca_path"])
-        self.log("Clear aperture dosyası kaydedildi: %s" % self.res["ca_path"])
         self.res["ca_rows"] = rows
         self.res["ca_skipped"] = skipped
         self.res["ca_margin_text"] = ("+%.4f mm" % margin) if mtype == "mm" else ("+%%%.2f" % margin)
-        self.log("%d yüzeyin yarı çapı fixed yapıldı (pay %s, yarı çapa eklendi); %d yüzeye dokunulmadı." %
-                 (len(rows), self.res["ca_margin_text"], len(skipped)))
+        self.log("CA dosyası: tek config (nominal, %.2f °C); %d yüzeyin yarı çapı = tüm configlerin en büyüğü %s, "
+                 "fixed. %d yüzeye dokunulmadı." % (self.res["temps"][0], len(rows), self.res["ca_margin_text"],
+                                                   len(skipped)))
+        self.log("Clear aperture dosyası kaydedildi: %s" % self.res["ca_path"])
 
 
 def set_fixed(cell, value, dtype="Double"):
@@ -1195,10 +1215,10 @@ def write_csv_files(res):
                         fmt(r[6], 2), fmt(r[7], 2)])
     with open(os.path.join(d, base + "_ClearAperture.csv"), "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(["Yuzey", "Yorum", "Max yari cap (mm)", "Max config", "Sicaklik (C)", "Pay (mm)",
+        w.writerow(["Yuzey", "Yorum", "Max yari cap - tum configler (mm)", "Pay (mm)",
                     "CA yari cap (mm)", "Mekanik yari cap (mm)"])
         for r in res["ca_rows"]:
-            w.writerow([r[0], r[1], "%.4f" % r[2], r[3], "%.2f" % r[4], "%.4f" % r[5], "%.4f" % r[6], fmt(r[7])])
+            w.writerow([r[0], r[1], "%.4f" % r[2], "%.4f" % r[3], "%.4f" % r[4], fmt(r[5])])
     if res.get("paraxial"):
         with open(os.path.join(d, base + "_EFL_Boy.csv"), "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
@@ -1397,13 +1417,14 @@ def write_report(res, pdf_path):
                         col_w=[0.08, 0.09, 0.22, 0.22, 0.22, 0.15], note="Parantez içi: nominal config'e göre fark.")
 
         # ---- clear aperture
-        header = ["Yüzey", "Yorum", "Max yarı çap", "Config (°C)", "Pay", "CA yarı çap", "Mek. yarı çap"]
-        rows = [["S%d" % r[0], r[1][:18], "%.4f" % r[2], "%d (%.1f)" % (r[3], r[4]), "%.4f" % r[5], "%.4f" % r[6], fmt(r[7])]
+        header = ["Yüzey", "Yorum", "Max yarı çap (tüm configler)", "Pay", "CA yarı çap", "Mek. yarı çap"]
+        rows = [["S%d" % r[0], r[1][:18], "%.4f" % r[2], "%.4f" % r[3], "%.4f" % r[4], fmt(r[5])]
                 for r in res["ca_rows"]]
-        note = ("CA dosyası tek config'tir (nominal). Her yüzeyin çapı: atermal dosyadaki tüm configler içinde en büyük "
-                "yarı çap + pay (%s, en büyük yarı çapa eklendi), fixed. Mekanik yarı çap = CA + chip zone. Birimler mm."
-                % res.get("ca_margin_text", "-"))
-        table_pages(pdf, "Clear aperture", header, rows, col_w=[0.08, 0.2, 0.14, 0.14, 0.1, 0.14, 0.14], note=note)
+        note = ("CA dosyası tek config'tir (nominal). Nominal tasarımda çapı fixed olmayan yüzeylere atermal dosyanın "
+                "kopyasında OpticStudio'nun 'Maximum' çap solve'u verildi (tüm configler içinde en büyük yarı çap); bu "
+                "değere pay (%s) eklenip fixed yapıldı, sonra diğer configler silindi. Mekanik yarı çap = CA + chip "
+                "zone. Birimler mm." % res.get("ca_margin_text", "-"))
+        table_pages(pdf, "Clear aperture", header, rows, col_w=[0.08, 0.2, 0.24, 0.12, 0.16, 0.16], note=note)
         if res.get("ca_skipped"):
             text_pages(pdf, "Clear aperture: dokunulmayan yüzeyler",
                        ["S%d: %s" % (i, why) for i, why in res["ca_skipped"]], size=9)
