@@ -49,7 +49,7 @@ NASIL ÇALIŞIR
       Symmetry ile TÜM configler ve TÜM fieldler için MF kurar. DLS local optimizasyon (cycles kullanıcıdan).
    9. Atermal dosya kaydedilir.
   10. MTF (FFT, polikromatik, tüm fieldler, T ve S) her sıcaklıkta hesaplanır.
-      Nominal sıcaklığa göre MTF düşüşü kullanıcının verdiği yüzdeyi aşarsa
+      Nominal sıcaklığa göre MTF düşüşü (mutlak ya da oransal) kullanıcının sınırını aşarsa
       uyarı verilir. İstenirse EFL / toplam boy / son boşluk tablosu eklenir.
   11. Clear aperture: otomatik çaplı her yüzeyin tüm configlerdeki en büyük
       yarı çapı bulunur, istenirse üretilebilirlik payı (mm veya %) YARI ÇAPA
@@ -62,7 +62,10 @@ NASIL ÇALIŞIR
 HESAPLAR
   Termal config sıcaklıkları: T_k = Tmin + (k-1)(Tmax-Tmin)/(N-1), k = 1..N
   Kompanzatör hareketi (Δ) = kompanzatör kalınlığı(T) − nominal kalınlık
-  MTF düşüşü (%) = (MTF_nominal − MTF_T) / MTF_nominal × 100 (her field, T/S,
+  MTF düşüşü (her field, T/S ve tablo frekansında ayrı; kullanıcı seçer):
+    mutlak (varsayılan) = (MTF_nominal − MTF_T) × 100       [MTF puanı, MTF max 1]
+    oransal             = (MTF_nominal − MTF_T) / MTF_nominal × 100   [%]
+    örnek: 0.50 → 0.40  mutlak 10 puan, oransal %20
   tablo frekansında ayrı)
   CA yarı çapı = max_config(yarı çap) + pay  (pay: mm ya da max × %/100)
 
@@ -136,6 +139,7 @@ DEFAULTS = {
     "table_freqs": "",
     "sample_size": 64,
     "mtf_drop_limit": 10.0,
+    "mtf_drop_mode": "absolute",   # absolute: MTF points (x100) | relative: % of nominal MTF
     "extra_tables": False,
 }
 
@@ -904,6 +908,8 @@ class AthermalJob:
         self.log("MTF frekans aralığı 0 - %.3f %s, tablo frekansları: %s" % (fmax, unit, ", ".join("%.3f" % f for f in tf)))
 
         limit = float(cfg["mtf_drop_limit"])
+        mode = cfg.get("mtf_drop_mode", "absolute")
+        du = drop_unit(mode)
         rows, warns = [], []
         for c, temp in enumerate(temps):
             for fi, lab in enumerate(labels):
@@ -912,20 +918,22 @@ class AthermalJob:
                     s = interp1(f, freq, S_all[c][fi])
                     tn = interp1(f, freq, T_all[0][fi])
                     sn = interp1(f, freq, S_all[0][fi])
-                    dt = drop_pct(tn, t)
-                    ds = drop_pct(sn, s)
+                    dt = drop_pct(tn, t, mode)
+                    ds = drop_pct(sn, s, mode)
                     rows.append([c + 1, temp, lab, f, t, s, dt, ds])
                     if c > 0:
                         for name, d in (("T", dt), ("S", ds)):
                             if d is not None and d > limit:
-                                warns.append("%.2f °C, %s, %s, %.2f %s: MTF düşüşü %%%.1f (sınır %%%.1f)" %
-                                             (temp, lab, name, f, unit, d, limit))
+                                warns.append("%.2f °C, %s, %s, %.2f %s: MTF %.3f → %.3f, düşüş %.1f %s (sınır %.1f %s)" %
+                                             (temp, lab, name, f, unit, tn if name == "T" else sn,
+                                              t if name == "T" else s, d, du, limit, du))
         self.res["mtf_rows"] = rows
         self.res["mtf_warnings"] = warns
+        self.log("MTF düşüşü %s" % drop_text(mode))
         if warns:
-            self.warn("%d noktada MTF düşüşü %%%.1f sınırını aşıyor (ayrıntı raporda)." % (len(warns), limit))
+            self.warn("%d noktada MTF düşüşü %.1f %s sınırını aşıyor (ayrıntı raporda)." % (len(warns), limit, du))
         else:
-            self.log("Tüm sıcaklıklarda MTF düşüşü %%%.1f sınırının içinde." % limit)
+            self.log("Tüm sıcaklıklarda MTF düşüşü %.1f %s sınırının içinde." % (limit, du))
 
     # ----------------------------------------------------------- paraxial extras
     def compute_paraxial(self):
@@ -1136,10 +1144,26 @@ def interp(x_new, xs, ys):
     return [interp1(v, xs, ys) for v in x_new]
 
 
-def drop_pct(nominal, value):
-    if nominal is None or nominal <= 1e-6:
+def drop_pct(nominal, value, mode="absolute"):
+    """MTF drop from the nominal value. absolute: MTF points (x100, MTF max is 1);
+    relative: percent of the nominal MTF."""
+    if nominal is None:
         return None
-    return (nominal - value) / nominal * 100.0
+    if mode == "relative":
+        if nominal <= 1e-6:
+            return None
+        return (nominal - value) / nominal * 100.0
+    return (nominal - value) * 100.0
+
+
+def drop_unit(mode):
+    return "%" if mode == "relative" else "puan"
+
+
+def drop_text(mode):
+    if mode == "relative":
+        return "oransal: (MTF nominal − MTF) / MTF nominal × 100 [%]"
+    return "mutlak: (MTF nominal − MTF) × 100 [MTF puanı; 0.50 → 0.40 = 10 puan]"
 
 
 def parse_freqs(text):
@@ -1164,7 +1188,8 @@ def write_csv_files(res):
     with open(os.path.join(d, base + "_MTF.csv"), "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["Config", "Sicaklik (C)", "Field", "Frekans (%s)" % res["mtf"]["unit"],
-                    "MTF T", "MTF S", "Dusus T (%)", "Dusus S (%)"])
+                    "MTF T", "MTF S", "Dusus T (%s)" % drop_unit(res["settings"].get("mtf_drop_mode", "absolute")),
+                    "Dusus S (%s)" % drop_unit(res["settings"].get("mtf_drop_mode", "absolute"))])
         for r in res["mtf_rows"]:
             w.writerow([r[0], "%.3f" % r[1], r[2], "%.4f" % r[3], "%.4f" % r[4], "%.4f" % r[5],
                         fmt(r[6], 2), fmt(r[7], 2)])
@@ -1273,7 +1298,9 @@ def write_report(res, pdf_path):
         L.append("Optimizasyon: DLS, cycles %s. MF %.6g → %.6g" % (st["cycles"], res["mf_initial"], res["mf_final"]))
         L.append("MTF: FFT, polikromatik, tüm fieldler, 0 - %.3f %s, örnekleme %dx%d" %
                  (mtf["freq"][-1], unit, int(st["sample_size"]), int(st["sample_size"])))
-        L.append("MTF düşüş uyarı sınırı: %%%.1f (nominal sıcaklığa göre)" % float(st["mtf_drop_limit"]))
+        dmode = st.get("mtf_drop_mode", "absolute")
+        L.append("MTF düşüş uyarı sınırı: %.1f %s, nominal sıcaklığa göre, %s" %
+                 (float(st["mtf_drop_limit"]), drop_unit(dmode), drop_text(dmode)))
         L.append("Clear aperture payı: %s (yarı çapa eklendi)" % res.get("ca_margin_text", "-"))
         L.append("")
         L.append("## Kompanzatör hareketi")
@@ -1347,13 +1374,16 @@ def write_report(res, pdf_path):
             plt.close(fig)
 
         # ---- MTF table
-        header = ["Config", "Sıc. °C", "Field", "Frek. (%s)" % unit, "MTF T", "MTF S", "Düşüş T %", "Düşüş S %"]
+        dmode = st.get("mtf_drop_mode", "absolute")
+        du = drop_unit(dmode)
+        header = ["Config", "Sıc. °C", "Field", "Frek. (%s)" % unit, "MTF T", "MTF S", "Düşüş T (%s)" % du,
+                  "Düşüş S (%s)" % du]
         rows = [[r[0], "%.2f" % r[1], r[2][:28], "%.2f" % r[3], "%.3f" % r[4], "%.3f" % r[5], fmt(r[6], 1), fmt(r[7], 1)]
                 for r in res["mtf_rows"]]
-        table_pages(pdf, "MTF tablosu", header, rows, col_w=[0.07, 0.08, 0.3, 0.11, 0.09, 0.09, 0.1, 0.1],
-                    note="Düşüş = (MTF nominal − MTF) / MTF nominal × 100, nominal = config 1 (%.2f °C)." % res["nominal_temp"])
+        table_pages(pdf, "MTF tablosu", header, rows, col_w=[0.07, 0.08, 0.26, 0.11, 0.08, 0.08, 0.13, 0.13],
+                    note="Düşüş %s; nominal = config 1 (%.2f °C)." % (drop_text(dmode), res["nominal_temp"]))
         if res["mtf_warnings"]:
-            text_pages(pdf, "MTF düşüş uyarıları (sınır %%%.1f)" % float(st["mtf_drop_limit"]),
+            text_pages(pdf, "MTF düşüş uyarıları (sınır %.1f %s)" % (float(st["mtf_drop_limit"]), du),
                        ["• " + w for w in res["mtf_warnings"]], size=8.5)
 
         # ---- paraxial (optional)
@@ -1743,12 +1773,18 @@ class App:
         ttk.Label(f, text="MTF örnekleme:").grid(row=2, column=0, sticky="w")
         ttk.Combobox(f, textvariable=self.v["sample_size"], values=[str(x) for x in SAMPLE_SIZES], state="readonly",
                      width=8).grid(row=2, column=1, sticky="w")
-        ttk.Label(f, text="İzin verilen düşüş (%):").grid(row=3, column=0, sticky="w")
+        ttk.Label(f, text="İzin verilen düşüş:").grid(row=3, column=0, sticky="w")
         ttk.Entry(f, textvariable=self.v["mtf_drop_limit"], width=10).grid(row=3, column=1, sticky="w")
-        ttk.Label(f, text="nominale göre, aşılırsa uyarı", style="Hint.TLabel").grid(
-            row=3, column=2, sticky="w", padx=(8, 0))
+        rb = ttk.Frame(f, style="Panel.TFrame")
+        rb.grid(row=3, column=2, sticky="w", padx=(8, 0))
+        ttk.Radiobutton(rb, text="mutlak (MTF puanı)", variable=self.v["mtf_drop_mode"], value="absolute").pack(
+            side="left")
+        ttk.Radiobutton(rb, text="oransal (%)", variable=self.v["mtf_drop_mode"], value="relative").pack(
+            side="left", padx=(8, 0))
+        ttk.Label(f, text="Nominale göre, aşılırsa uyarı. 0.50 → 0.40: mutlak 10 puan, oransal %20.",
+                  style="Hint.TLabel").grid(row=4, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(f, text="Ek tablolar: EFL, toplam boy, son boşluk (yavaşlatabilir)",
-                        variable=self.v["extra_tables"]).grid(row=4, column=0, columnspan=3, sticky="w")
+                        variable=self.v["extra_tables"]).grid(row=5, column=0, columnspan=3, sticky="w")
 
         # run
         f = ttk.Frame(right, padding=(0, 8))
