@@ -1,0 +1,74 @@
+# ZOS-API Python scriptleri
+
+Bu branch'te yalnızca Python kodları var. MATLAB kodları `matlab` branch'inde.
+Tüm dosyalar aynı klasörde durmalı: scriptler ortak modülleri (`zos_common.py`,
+`zos_baglanti.py`) bu klasörden içe aktarır.
+
+## MATLAB kodlarının Python karşılıkları
+
+Her dosya `matlab` branch'indeki aynı adlı `.m` kodunun Python karşılığıdır;
+aynı girdileri okur, aynı hesapları yapar ve aynı çıktıları (Excel, PNG, PDF
+rapor, .mat) yazar.
+
+| Python | MATLAB (`matlab` branch'i) | OpticStudio gerekir mi? |
+|---|---|---|
+| `EFL_Batch_Analysis.py` | `EFL_Batch_Analysis.m` | Evet |
+| `FOV_Analysis.py` | `FOV_Analysis.m` | Hayır |
+| `Error_Analysis.py` | `Error_Analysis.m` | Hayır |
+| `EFL_Yield_Analysis.py` | `EFL_Yield_Analysis.m` | Kayıtlı sonuç yoksa |
+| `MTF_Yield_Analysis.py` | `MTF_Yield_Analysis.m` | Evet |
+| `MTF_Yield_Analysis_FieldLimit.py` | `MTF_Yield_Analysis_FieldLimit.m` | Evet |
+| `Compensator_Error_MTF.py` | `Compensator_Error_MTF.m` | Evet |
+| `Compensator_OnOff_MTF.py` | `Compensator_OnOff_MTF.m` | Evet |
+| `Afokal_Pencere_Analizi.py` | `Afokal_Pencere_Analizi.m` | Evet |
+| `Afokal_Tolerans_Analizi.py` | `Afokal_Tolerans_Analizi.m` | Evet |
+| `Afokal_Tolerans_Analizi_v2.py` | `Afokal_Tolerans_Analizi_v2.m` | Evet |
+| `Hizalama_Tolerans_Analizi.py` | `Hizalama_Tolerans_Analizi.m` | Evet |
+
+`zos_common.py` bu scriptlerin ortak yardımcı modülüdür (ZOS-API bağlantısı,
+klasör/giriş/liste pencereleri, ilerleme çubuğu, yield hesabı, Excel yazma, A4
+PDF rapor sayfaları).
+
+## Yalnızca Python'da olan scriptler
+
+| Dosya | Ne yapar | Bağlantı |
+|---|---|---|
+| `Atermal_Analiz.py` | Atermalizasyonu otomatikleştirir: config seçimi, gövde TCE, kompanzatör + pickup, termal configler, merit function, DLS, clear aperture dosyası, PDF rapor. Arayüzlüdür (tkinter). | Standalone |
+| `MCE_Thermal_Pickup.py` | Seçilen MCE operandlarına, kaynak config'ten hedef configlere thermal pickup solve'u yazar. | Standalone veya Interactive Extension |
+| `Boresight_Focus_Analysis_2Config.py` | İki konfigürasyonlu MC dosyalarında sonsuz → yakın odak boresight kaymasını (piksel) hesaplar. MATLAB'deki `Boresight_Focus_Analysis.m`'in iki configli karşılığı. | Standalone |
+| `extender_tasarim.py` | 15–300 mm MWIR zoom objektifin önüne 2x afokal extender'ı speclerden kurar ve optimize eder (Aşama 1). Ayarlar dosyanın başındaki `AYAR` sözlüğünde. | Interactive Extension |
+
+`zos_baglanti.py`: `extender_tasarim.py`'nin kullandığı ortak ZOS-API bağlantısı
+(Interactive Extension / Standalone).
+
+## Kurulum
+
+```
+pip install -r requirements.txt
+```
+
+- Windows ve kurulu OpticStudio gerekir (ZOS-API, `pythonnet` ile yüklenir).
+  Python ile OpticStudio aynı bit sayısında (64 bit) olmalıdır.
+- Birden fazla OpticStudio sürümü kuruluysa `zos_common.baglan()` içindeki
+  `kurulum_yolu` ile istenen sürüm verilebilir.
+
+## Çalıştırma
+
+```
+python MTF_Yield_Analysis.py
+```
+
+Ayarlar (piksel aralığı, yield seviyeleri, dosya yolları, ...) her dosyanın
+başındaki "User settings / KULLANICI AYARLARI" bölümündedir. Interactive
+Extension ile çalışan scriptlerde önce OpticStudio'da **Programming >
+Interactive Extension**'a basılır.
+
+## Notlar
+
+- `MTF_RawData.mat` gibi `.mat` çıktıları `scipy` ile yazılır ve MATLAB'de de
+  açılır (metin listeleri hücre dizisi olarak saklanır).
+- `EFL_Yield_Analysis.py`, Python sürümünün yazdığı `MTF_RawData.mat`'i doğrudan
+  okur. MATLAB sürümünün yazdığı dosyadaki `string` dizileri scipy ile
+  okunamadığından, o durumda MTF OpticStudio ile yeniden hesaplanır.
+- MATLAB'deki `Inf` (ör. `nFilesMax`) Python'da `None`, boş dizi `[]` ise
+  `None` / `[]` olarak verilir; dosya başındaki açıklamalarda yazar.
