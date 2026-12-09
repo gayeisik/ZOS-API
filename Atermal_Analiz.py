@@ -54,7 +54,9 @@ NASIL ÇALIŞIR
   11. Clear aperture: otomatik çaplı her yüzeyin tüm configlerdeki en büyük
       yarı çapı bulunur, istenirse üretilebilirlik payı (mm veya %) YARI ÇAPA
       eklenir ve fixed yapılır. Mekanik yarı çap = CA + chip zone. Kullanıcının
-      fixed yaptığı çaplara dokunulmaz. Sonuç "<ad>_ATERMAL_CA" olarak kaydedilir.
+      fixed yaptığı çaplara dokunulmaz. "<ad>_ATERMAL_CA" TEK CONFIG'li dosyadır:
+      nominal config (termal configler, MCE operandları ve diğer configlerin MF
+      satırları silinir), çapları tüm configlerin en büyük değerleri (+ pay).
   12. PDF rapor + CSV tablolar.
 
 HESAPLAR
@@ -66,7 +68,7 @@ HESAPLAR
 
 ÇIKTILAR (dosyanın klasöründe ATERMAL_ANALIZ/<ad>_<tarih>/)
   <ad>_ATERMAL.zmx      : atermalize edilmiş dosya (tüm termal configler)
-  <ad>_ATERMAL_CA.zmx   : aynı dosya, clear aperture çapları fixed
+  <ad>_ATERMAL_CA.zmx   : tek config (nominal), clear aperture çapları fixed
   <ad>_Atermal_Rapor.pdf: A4 rapor
   *.csv                 : kompanzatör hareketi, MTF ve CA tabloları
 
@@ -983,6 +985,24 @@ class AthermalJob:
         self.sys.UpdateStatus()
 
         self.save(self.res["ca_path"])   # from here on the CA file is edited
+
+        # The CA file is a single-configuration design: the nominal configuration (config 1)
+        # with the largest semi-diameters of all configurations. Thermal configurations, MCE
+        # operands and merit function rows of the other configurations are removed.
+        mce.SetCurrentConfiguration(1)
+        try:
+            mce.MakeSingleConfigurationOpt(True)
+        except Exception:
+            mce.MakeSingleConfiguration()
+        while int(mce.NumberOfOperands) > 1:
+            mce.RemoveOperandAt(int(mce.NumberOfOperands))
+        if int(mce.NumberOfOperands) == 1 and mce_type_name(mce.GetOperandAt(1)) not in ("", "MOFF", "OFF"):
+            mce.RemoveOperandAt(1)
+        self.sys.UpdateStatus()
+        if int(mce.NumberOfConfigurations) != 1:
+            raise RuntimeError("CA dosyası tek config'e indirilemedi (kalan: %d)." % mce.NumberOfConfigurations)
+        self.log("CA dosyası tek config yapıldı: nominal config (%.2f °C), MCE boş." % self.res["temps"][0])
+
         margin = float(cfg["ca_margin"])
         mtype = cfg["ca_margin_type"]
         rows = []
@@ -1350,8 +1370,9 @@ def write_report(res, pdf_path):
         header = ["Yüzey", "Yorum", "Max yarı çap", "Config (°C)", "Pay", "CA yarı çap", "Mek. yarı çap"]
         rows = [["S%d" % r[0], r[1][:18], "%.4f" % r[2], "%d (%.1f)" % (r[3], r[4]), "%.4f" % r[5], "%.4f" % r[6], fmt(r[7])]
                 for r in res["ca_rows"]]
-        note = ("Tüm configlerdeki en büyük yarı çap + pay (%s, yarı çapa eklendi), fixed yapıldı. Mekanik yarı çap = "
-                "CA + chip zone. Birimler mm." % res.get("ca_margin_text", "-"))
+        note = ("CA dosyası tek config'tir (nominal). Her yüzeyin çapı: atermal dosyadaki tüm configler içinde en büyük "
+                "yarı çap + pay (%s, en büyük yarı çapa eklendi), fixed. Mekanik yarı çap = CA + chip zone. Birimler mm."
+                % res.get("ca_margin_text", "-"))
         table_pages(pdf, "Clear aperture", header, rows, col_w=[0.08, 0.2, 0.14, 0.14, 0.1, 0.14, 0.14], note=note)
         if res.get("ca_skipped"):
             text_pages(pdf, "Clear aperture: dokunulmayan yüzeyler",
