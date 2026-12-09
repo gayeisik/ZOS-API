@@ -70,8 +70,7 @@ HESAPLAR
   tablo frekansında ayrı)
   CA yarı çapı = max_config(yarı çap) + pay  (pay: mm ya da max × %/100)
 
-ÇIKTILAR (dosyanın klasöründe ATERMAL_ANALIZ/<tarih_saat>/; Windows'un 260
-karakterlik yol sınırı aşılmasın diye <ad> gerekirse kısaltılır)
+ÇIKTILAR (dosyanın klasöründe ATERMAL_ANALIZ/<ad>_<tarih>/)
   <ad>_ATERMAL.zmx      : atermalize edilmiş dosya (tüm termal configler)
   <ad>_ATERMAL_CA.zmx   : tek config (nominal), clear aperture çapları fixed
   <ad>_Atermal_Rapor.pdf: A4 rapor
@@ -105,8 +104,6 @@ System = None   # .NET System namespace, set once the connection is made
 
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".zos_atermal_ayarlar.json")
 OUTPUT_FOLDER = "ATERMAL_ANALIZ"
-MAX_PATH = 260        # Windows path limit (OpticStudio cannot save longer paths)
-MAX_BASE = 60         # longest source name used in the output file names
 
 # MCE operands that are not created and are removed if present
 # (semi-diameter, chip zone, mechanical semi-diameter)
@@ -443,20 +440,7 @@ class AthermalJob:
             raise RuntimeError("Dosya bulunamadı: %s" % src)
         base, ext = os.path.splitext(os.path.basename(src))
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        # Windows / OpticStudio cannot write paths of 260 characters or more: the output folder is
-        # named by the time only and the file names use the source name, shortened if needed.
-        out_dir = os.path.join(os.path.dirname(src), OUTPUT_FOLDER, stamp)
-        longest_suffix = len("_Kompanzator_Hareketi.csv")
-        room = MAX_PATH - 10 - (len(out_dir) + 1 + longest_suffix)   # 10 characters spare
-        if room < 8:
-            raise RuntimeError(
-                "Klasör yolu çok uzun (%d karakter): çıktı dosyalarının yolu Windows'un %d karakter sınırını "
-                "aşıyor. Dosyayı daha kısa bir klasöre (ör. C:\\Atermal) kopyalayıp oradan çalıştırın.\n%s"
-                % (len(os.path.dirname(src)), MAX_PATH, os.path.dirname(src)))
-        if len(base) > min(room, MAX_BASE):
-            short = base[:min(room, MAX_BASE)].rstrip(" ._-")
-            self.log("Dosya adı çıktılarda kısaltıldı (yol uzunluğu sınırı): %s" % short)
-            base = short
+        out_dir = os.path.join(os.path.dirname(src), OUTPUT_FOLDER, "%s_%s" % (base, stamp))
         os.makedirs(out_dir, exist_ok=True)
         ext = ext if ext.lower() in (".zmx", ".zos") else ".zmx"
         self.res.update({
@@ -481,9 +465,7 @@ class AthermalJob:
     def save(self, path):
         self.sys.SaveAs(path)
         if not os.path.isfile(path):
-            hint = (" Yol %d karakter: Windows'un %d karakter sınırını aşıyor, dosyayı daha kısa bir klasöre "
-                    "taşıyın." % (len(path), MAX_PATH)) if len(path) >= MAX_PATH else ""
-            raise RuntimeError("Dosya kaydedilemedi: %s%s" % (path, hint))
+            raise RuntimeError("Dosya kaydedilemedi: %s" % path)
         self.log("Kaydedildi: %s" % path)
 
     # ----------------------------------------------------------- configs
