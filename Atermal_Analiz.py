@@ -39,9 +39,9 @@ NASIL ÇALIŞIR
         SDIA, CHZN, MCSD (mekanik çap) operandları kullanıcı isterse kalır,
         istemezse silinir; silinirse LDE'de fixed olan çaplar her configde
         aynı kalır.
-        Kompanzatörün THIC operandı: config 1 fixed (nominal), diğer configler
-        VARIABLE (yoksa THIC satırları arasına eklenir). Kompanzatörden pickup
-        eden yüzeyin THIC operandı silinir (LDE pickup'ı çalışır).
+        Kompanzatörün THIC operandı (Make Thermal koyar): config 1 fixed
+        (nominal), diğer configler VARIABLE. Kompanzatörden pickup eden
+        yüzeyin THIC'ini Make Thermal koymaz; LDE pickup'ı çalışır.
    7. Kompanzatör hareketi sınırı (± mm, 0 = sınır yok): her termal config için
       CONF + CTGT/CTLT operandları ile.
    8. Merit Function Editor temizlenir, Optimization Wizard kullanıcının
@@ -632,30 +632,12 @@ class AthermalJob:
         env.Temperature = t_nom
         env.Pressure = pres
 
-        # existingConfigurationIndex: the dialog's radio buttons ("Use existing configuration(s) as
-        # nominal" / "Delete existing configuration data"). With a single configuration both should
-        # give nominal + N configurations; the result is checked and the other choice is tried once.
-        before = os.path.join(self.res["out_dir"], "_once_make_thermal" + os.path.splitext(self.res["ath_path"])[1])
-        self.sys.SaveAs(before)
-        ncfg = 0
-        for idx in (0, 1):
-            if idx == 1:
-                self.log("Make Thermal %d config verdi, diğer seçenekle tekrar deneniyor." % ncfg)
-                if not self.sys.LoadFile(before, False):
-                    raise RuntimeError("Ara dosya yeniden açılamadı: %s" % before)
-                mce = self.sys.MCE
-                env = self.sys.SystemData.Environment
-            mce.SetCurrentConfiguration(1)
-            mce.RunTool_MakeThermal(idx, nt, t1, t2, False)
-            self.sys.UpdateStatus()
-            ncfg = int(mce.NumberOfConfigurations)
-            if ncfg == nt + 1:
-                break
-        self.sys.SaveAs(self.res["ath_path"])
-        try:
-            os.remove(before)
-        except OSError:
-            pass
+        # Only one configuration is left, so the "use existing / delete existing" choice of the
+        # dialog does not apply. Make Thermal also adds THIC for the compensator (even at 0) and
+        # leaves out the THIC of surfaces that pick up their thickness.
+        mce.RunTool_MakeThermal(0, nt, t1, t2, False)
+        self.sys.UpdateStatus()
+        ncfg = int(mce.NumberOfConfigurations)
         if ncfg != nt + 1:
             raise RuntimeError("Make Thermal %d config oluşturdu, beklenen %d (nominal + %d termal)." %
                                (ncfg, nt + 1, nt))
@@ -691,7 +673,7 @@ class AthermalJob:
         else:
             self.log("SDIA/CHZN/mekanik çap operandları Make Thermal'in koyduğu gibi bırakıldı.")
 
-        # pickup surfaces of the compensator follow it through their LDE pickup, not through the MCE
+        # safety net only: Make Thermal already leaves these out / puts the compensator THIC in
         for r in range(int(mce.NumberOfOperands), 0, -1):
             row = mce.GetOperandAt(r)
             if mce_type_name(row) == "THIC" and int(row.Param1) in self.res["pickup_surfaces"]:
@@ -743,7 +725,7 @@ class AthermalJob:
         rows = self.mce_rows()
         r = next((k for k, (n, p) in rows.items() if n == "THIC" and p == comp), None)
         if r is None:
-            # Make Thermal adds no THIC for a zero thickness: insert it among the THIC rows (surface order)
+            # not expected (Make Thermal adds it): insert it among the THIC rows (surface order)
             thic = [(k, p) for k, (n, p) in rows.items() if n == "THIC"]
             after = [k for k, p in thic if p < comp]
             if after:
