@@ -1416,11 +1416,150 @@ class ZosWorker(threading.Thread):
 # =============================================================================
 # GUI
 # =============================================================================
+# ---- colours of the "thermal" theme (embers on a dark background)
+TH = {
+    "bg": "#1c1210",        # window
+    "panel": "#2a1a16",     # frames
+    "field": "#3a2520",     # entries / combos
+    "border": "#6b2d1a",
+    "text": "#f6e7dc",
+    "hint": "#c99a82",
+    "title": "#ffb347",     # frame titles
+    "accent": "#e8501c",    # run button / progress
+    "accent2": "#ff7a2e",
+    "disabled": "#7d6258",
+}
+
+
+def apply_theme(root):
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    root.configure(bg=TH["bg"])
+    base = {"background": TH["panel"], "foreground": TH["text"]}
+    style.configure(".", background=TH["panel"], foreground=TH["text"], fieldbackground=TH["field"],
+                    bordercolor=TH["border"], lightcolor=TH["panel"], darkcolor=TH["panel"],
+                    troughcolor=TH["field"], focuscolor=TH["accent2"], selectbackground=TH["accent"],
+                    selectforeground="white", insertcolor=TH["text"], font=("Segoe UI", 9))
+    style.configure("TFrame", background=TH["bg"])
+    style.configure("Panel.TFrame", background=TH["panel"])
+    style.configure("TLabelframe", background=TH["panel"], bordercolor=TH["border"], relief="solid", borderwidth=1)
+    style.configure("TLabelframe.Label", background=TH["panel"], foreground=TH["title"],
+                    font=("Segoe UI", 10, "bold"))
+    style.configure("TLabel", **base)
+    style.configure("Hint.TLabel", background=TH["panel"], foreground=TH["hint"])
+    style.configure("Bar.TLabel", background=TH["bg"], foreground=TH["title"], font=("Segoe UI", 10, "bold"))
+    style.map("TLabel", foreground=[("disabled", TH["disabled"])])
+    for w in ("TRadiobutton", "TCheckbutton"):
+        style.configure(w, **base, indicatorbackground=TH["field"], indicatorforeground=TH["accent2"])
+        style.map(w, background=[("active", TH["panel"])], foreground=[("disabled", TH["disabled"])],
+                  indicatorbackground=[("selected", TH["accent"]), ("active", TH["border"])])
+    for w in ("TEntry", "TCombobox", "TSpinbox"):
+        style.configure(w, fieldbackground=TH["field"], foreground=TH["text"], background=TH["field"],
+                        arrowcolor=TH["accent2"], bordercolor=TH["border"])
+        style.map(w, fieldbackground=[("readonly", TH["field"]), ("disabled", TH["panel"])],
+                  foreground=[("disabled", TH["disabled"])], bordercolor=[("focus", TH["accent2"])])
+    style.configure("TButton", background=TH["field"], foreground=TH["text"], bordercolor=TH["border"],
+                    padding=(10, 3))
+    style.map("TButton", background=[("active", TH["border"]), ("disabled", TH["panel"])],
+              foreground=[("disabled", TH["disabled"])])
+    style.configure("Run.TButton", background=TH["accent"], foreground="white", bordercolor="#ffb347",
+                    font=("Segoe UI", 12, "bold"), padding=(26, 8))
+    style.map("Run.TButton", background=[("active", TH["accent2"]), ("disabled", "#5a2a1c")],
+              foreground=[("disabled", "#c9a090")])
+    style.configure("Fire.Horizontal.TProgressbar", background=TH["accent2"], troughcolor=TH["field"],
+                    bordercolor=TH["border"], lightcolor="#ffb347", darkcolor=TH["accent"])
+    style.configure("Vertical.TScrollbar", background=TH["field"], troughcolor=TH["panel"],
+                    arrowcolor=TH["accent2"], bordercolor=TH["border"])
+    root.option_add("*TCombobox*Listbox.background", TH["field"])
+    root.option_add("*TCombobox*Listbox.foreground", TH["text"])
+    root.option_add("*TCombobox*Listbox.selectBackground", TH["accent"])
+    root.option_add("*TCombobox*Listbox.selectForeground", "white")
+
+
+class FlameHeader:
+    """Animated flame banner across the top of the window."""
+
+    LAYERS = (  # colour, base height (fraction), amplitude (fraction), speed, wave number
+        ("#6e0c04", 0.30, 0.62, 0.9, 1.0),
+        ("#b8240a", 0.22, 0.52, 1.3, 1.25),
+        ("#ec5212", 0.15, 0.40, 1.8, 1.6),
+        ("#ff9a2a", 0.09, 0.27, 2.4, 2.1),
+        ("#ffd860", 0.04, 0.14, 3.1, 2.8),
+    )
+
+    def __init__(self, parent, height=92):
+        import random
+        self.h = height
+        self.c = tk.Canvas(parent, height=height, highlightthickness=0, bg="#140806")
+        self.c.pack(fill="x", side="top")
+        self.t = 0.0
+        self.boost = 0.0          # 0 idle, 1 while a job runs
+        self.target = 0.0
+        rnd = random.Random(7)
+        self.phases = [[rnd.uniform(0, 6.28) for _ in range(4)] for _ in self.LAYERS]
+        self.c.bind("<Configure>", lambda e: self.draw())
+        self.tick()
+
+    def set_busy(self, busy):
+        self.target = 1.0 if busy else 0.0
+
+    def tick(self):
+        self.t += 0.06
+        self.boost += (self.target - self.boost) * 0.08
+        self.draw()
+        self.c.after(60, self.tick)
+
+    def draw(self):
+        c = self.c
+        w = max(c.winfo_width(), 400)
+        h = self.h
+        c.delete("all")
+        # background: dark at the top, glowing at the bottom
+        steps = 18
+        for k in range(steps):
+            f = k / (steps - 1)
+            r = int(20 + 70 * f)
+            g = int(8 + 14 * f)
+            b = int(6 + 4 * f)
+            c.create_rectangle(0, k * h / steps, w, (k + 1) * h / steps + 1, fill="#%02x%02x%02x" % (r, g, b),
+                               outline="")
+        grow = 1.0 + 0.45 * self.boost
+        n = 140
+        for (col, base, amp, speed, wn), ph in zip(self.LAYERS, self.phases):
+            pts = [0, h]
+            for i in range(n + 1):
+                x = w * i / n
+                u = i / n * 6.28 * 6 * wn / 2.2
+                tt = self.t * speed
+                v = (0.55 * math.sin(u + tt + ph[0]) + 0.30 * math.sin(2.3 * u - 1.7 * tt + ph[1])
+                     + 0.15 * math.sin(4.1 * u + 2.9 * tt + ph[2]))
+                tip = max(0.0, v) ** 2.4          # narrow, pointed flame tongues
+                y = h - h * (base + amp * (0.12 + tip)) * grow
+                pts += [x, max(2, y)]
+            pts += [w, h]
+            c.create_polygon(pts, fill=col, outline="", smooth=True)
+        # thermometer
+        x0, y0 = 26, 16
+        c.create_oval(x0 - 3, y0 + 44, x0 + 21, y0 + 68, fill="#e8231a", outline="#fff1e0", width=2)
+        c.create_rectangle(x0 + 3, y0, x0 + 15, y0 + 50, fill="#2a0d08", outline="#fff1e0", width=2)
+        level = y0 + 34 - 22 * (0.5 + 0.5 * math.sin(self.t * 0.8)) - 8 * self.boost
+        c.create_rectangle(x0 + 6, level, x0 + 12, y0 + 50, fill="#e8231a", outline="")
+        for k in range(5):
+            c.create_line(x0 + 15, y0 + 6 + 9 * k, x0 + 20, y0 + 6 + 9 * k, fill="#fff1e0")
+        # title with a soft shadow
+        title = "ATERMAL ANALİZ VE ATERMALİZASYON"
+        sub = "OpticStudio Make Thermal  •  kompanzatör  •  MTF  •  clear aperture  •  PDF rapor"
+        for dx, dy, col in ((2, 2, "#1a0503"), (0, 0, "#fff4e6")):
+            c.create_text(70 + dx, 30 + dy, text=title, anchor="w", fill=col, font=("Segoe UI", 20, "bold"))
+        c.create_text(72, 60, text=sub, anchor="w", fill="#ffd9a8", font=("Segoe UI", 10))
+
+
 class App:
     def __init__(self):
         self.root = tk.Tk()
         self.root.title("ZOS-API Atermal Analiz ve Atermalizasyon")
-        self.root.geometry("1280x900")
+        self.root.geometry("1280x980")
+        apply_theme(self.root)
         self.ui = queue.Queue()
         self.worker = ZosWorker(self.ui)
         self.worker.start()
@@ -1451,6 +1590,8 @@ class App:
     # ---------------------------------------------------------------- layout
     def build(self):
         root = self.root
+        self.flames = FlameHeader(root)
+        tk.Frame(root, height=3, bg=TH["accent"]).pack(fill="x")
         main = ttk.Frame(root, padding=6)
         main.pack(fill="both", expand=True)
         main.columnconfigure(0, weight=1)
@@ -1468,18 +1609,18 @@ class App:
         ttk.Entry(f, textvariable=self.v["file"], width=45).grid(row=0, column=0, columnspan=2, sticky="we")
         ttk.Button(f, text="Seç...", command=self.choose_file).grid(row=0, column=2, padx=2)
         ttk.Button(f, text="Dosyayı Oku", command=self.load_file).grid(row=0, column=3, padx=2)
-        self.file_info = ttk.Label(f, text="Dosya henüz okunmadı.", foreground="#555")
+        self.file_info = ttk.Label(f, text="Dosya henüz okunmadı.", style="Hint.TLabel")
         self.file_info.grid(row=1, column=0, columnspan=4, sticky="w", pady=2)
         ttk.Label(f, text="Atermal yapılacak config:").grid(row=2, column=0, sticky="w")
         self.cb_config = ttk.Combobox(f, textvariable=self.v["config_lbl"], state="disabled", width=20)
         self.cb_config.grid(row=2, column=1, sticky="w")
-        ttk.Label(f, text="(diğer configler kopyada silinir)", foreground="#555").grid(row=2, column=2, columnspan=2, sticky="w")
+        ttk.Label(f, text="(diğer configler kopyada silinir)", style="Hint.TLabel").grid(row=2, column=2, columnspan=2, sticky="w")
         f.columnconfigure(1, weight=1)
 
         # 2. TCE
         f = ttk.LabelFrame(left, text="2. Gövde TCE (hava boşlukları)", padding=6)
         f.pack(fill="x", pady=3)
-        self.tce_info = ttk.Label(f, text="-", foreground="#555")
+        self.tce_info = ttk.Label(f, text="-", style="Hint.TLabel")
         self.tce_info.grid(row=0, column=0, columnspan=4, sticky="w")
         ttk.Radiobutton(f, text="TCE girili, mevcut değerleri kullan", variable=self.v["tce_mode"], value="existing",
                         command=self.update_states).grid(row=1, column=0, columnspan=4, sticky="w")
@@ -1488,7 +1629,7 @@ class App:
         self.e_tce = ttk.Entry(f, textvariable=self.v["housing_tce"], width=10)
         self.e_tce.grid(row=2, column=1, sticky="w")
         ttk.Label(f, text="× 1e-6 /°C (Al ≈ 23.6, çelik ≈ 11.5, Ti ≈ 8.6, invar ≈ 1.2); TCE'si 0 olan hava "
-                          "boşluklarına yazılır", foreground="#555", wraplength=380).grid(row=2, column=2, sticky="w")
+                          "boşluklarına yazılır", style="Hint.TLabel", wraplength=380).grid(row=2, column=2, sticky="w")
 
         # 3. compensator
         f = ttk.LabelFrame(left, text="3. Atermal kompanzatör", padding=6)
@@ -1507,7 +1648,7 @@ class App:
         self.cb_pick = ttk.Combobox(f, textvariable=self.v["pickup_after_lbl"], state="disabled", width=50)
         self.cb_pick.grid(row=4, column=1, sticky="we")
         ttk.Label(f, text="Pickup: kompanzatör kalınlığı × (−1), offset 0. Yüzey numaraları dosyanın şu anki halidir.",
-                  foreground="#555").grid(row=5, column=0, columnspan=2, sticky="w", padx=(18, 0))
+                  style="Hint.TLabel").grid(row=5, column=0, columnspan=2, sticky="w", padx=(18, 0))
         f.columnconfigure(1, weight=1)
 
         # 4. temperature
@@ -1520,7 +1661,7 @@ class App:
                     command=self.update_states).grid(row=2, column=1, sticky="w")
         ttk.Checkbutton(f, text="SDIA, CHZN, MCSD operandları kalsın", variable=self.v["keep_diameter_ops"]).grid(
             row=2, column=2, columnspan=2, sticky="w")
-        self.temp_preview = ttk.Label(f, text="", foreground="#555", wraplength=560)
+        self.temp_preview = ttk.Label(f, text="", style="Hint.TLabel", wraplength=560)
         self.temp_preview.grid(row=3, column=0, columnspan=4, sticky="w")
         for k in ("nominal_temp", "t_min", "t_max", "n_temps"):
             self.v[k].trace_add("write", lambda *a: self.update_states())
@@ -1538,7 +1679,7 @@ class App:
         ttk.Checkbutton(f, text="Assume Axial Symmetry (dönel simetrik say)", variable=self.v["axial_symmetry"]).grid(
             row=3, column=0, columnspan=4, sticky="w")
         ttk.Label(f, text="Merit Function Editor önce tamamen temizlenir; tüm configler ve tüm fieldler.",
-                  foreground="#555").grid(row=4, column=0, columnspan=4, sticky="w")
+                  style="Hint.TLabel").grid(row=4, column=0, columnspan=4, sticky="w")
 
         # 6. optimization
         f = ttk.LabelFrame(right, text="6. Optimizasyon", padding=6)
@@ -1549,9 +1690,9 @@ class App:
             row=0, column=3, sticky="w")
         ttk.Label(f, text="Komp. hareket sınırı ± (mm):").grid(row=1, column=0, sticky="w")
         ttk.Entry(f, textvariable=self.v["comp_limit"], width=10).grid(row=1, column=1, sticky="w")
-        ttk.Label(f, text="0 = sınır yok", foreground="#555").grid(row=1, column=2, columnspan=2, sticky="w")
+        ttk.Label(f, text="0 = sınır yok", style="Hint.TLabel").grid(row=1, column=2, columnspan=2, sticky="w")
         ttk.Label(f, text="Yalnızca kompanzatör optimize edilir; dosyadaki diğer variable'lar kaldırılır.",
-                  foreground="#555", wraplength=470).grid(row=2, column=0, columnspan=4, sticky="w")
+                  style="Hint.TLabel", wraplength=470).grid(row=2, column=0, columnspan=4, sticky="w")
 
         # 7. clear aperture
         f = ttk.LabelFrame(right, text="7. Clear aperture (tüm configlerin max çapı)", padding=6)
@@ -1561,7 +1702,7 @@ class App:
         ttk.Radiobutton(f, text="mm", variable=self.v["ca_margin_type"], value="mm").grid(row=0, column=2, sticky="w")
         ttk.Radiobutton(f, text="% (yarı çapın)", variable=self.v["ca_margin_type"], value="%").grid(
             row=0, column=3, sticky="w")
-        ttk.Label(f, text="Pay YARI ÇAPA eklenir (0 = pay yok). Fixed çaplara dokunulmaz.", foreground="#555",
+        ttk.Label(f, text="Pay YARI ÇAPA eklenir (0 = pay yok). Fixed çaplara dokunulmaz.", style="Hint.TLabel",
                   wraplength=470).grid(
             row=1, column=0, columnspan=4, sticky="w")
         ttk.Checkbutton(f, text="Mekanik yarı çap = CA + chip zone olarak güncellensin", variable=self.v["update_mech"]).grid(
@@ -1572,18 +1713,18 @@ class App:
         f.pack(fill="x", pady=3)
         ttk.Label(f, text="MTF max frekans:").grid(row=0, column=0, sticky="w")
         ttk.Entry(f, textvariable=self.v["max_freq"], width=10).grid(row=0, column=1, sticky="w")
-        ttk.Label(f, text="cyc/mm (afokal: cyc/mrad); 0 = varsayılan", foreground="#555").grid(
+        ttk.Label(f, text="cyc/mm (afokal: cyc/mrad); 0 = varsayılan", style="Hint.TLabel").grid(
             row=0, column=2, sticky="w", padx=(8, 0))
         ttk.Label(f, text="Tablo frekansları:").grid(row=1, column=0, sticky="w")
         ttk.Entry(f, textvariable=self.v["table_freqs"], width=10).grid(row=1, column=1, sticky="w")
-        ttk.Label(f, text="örn. 10; 20; 33 (boş: max/2, max)", foreground="#555").grid(
+        ttk.Label(f, text="örn. 10; 20; 33 (boş: max/2, max)", style="Hint.TLabel").grid(
             row=1, column=2, sticky="w", padx=(8, 0))
         ttk.Label(f, text="MTF örnekleme:").grid(row=2, column=0, sticky="w")
         ttk.Combobox(f, textvariable=self.v["sample_size"], values=[str(x) for x in SAMPLE_SIZES], state="readonly",
                      width=8).grid(row=2, column=1, sticky="w")
         ttk.Label(f, text="İzin verilen düşüş (%):").grid(row=3, column=0, sticky="w")
         ttk.Entry(f, textvariable=self.v["mtf_drop_limit"], width=10).grid(row=3, column=1, sticky="w")
-        ttk.Label(f, text="nominale göre, aşılırsa uyarı", foreground="#555").grid(
+        ttk.Label(f, text="nominale göre, aşılırsa uyarı", style="Hint.TLabel").grid(
             row=3, column=2, sticky="w", padx=(8, 0))
         ttk.Checkbutton(f, text="Ek tablolar: EFL, toplam boy, son boşluk (yavaşlatabilir)",
                         variable=self.v["extra_tables"]).grid(row=4, column=0, columnspan=3, sticky="w")
@@ -1591,17 +1732,21 @@ class App:
         # run
         f = ttk.Frame(right, padding=(0, 8))
         f.pack(fill="x")
-        self.btn_run = ttk.Button(f, text="ÇALIŞTIR", command=self.run)
-        self.btn_run.pack(side="left", ipadx=20, ipady=4)
-        self.progress = ttk.Progressbar(f, mode="indeterminate", length=220)
-        self.progress.pack(side="left", padx=10)
-        self.status = ttk.Label(f, text="Hazır.")
+        self.btn_run = ttk.Button(f, text="🔥  ÇALIŞTIR", command=self.run, style="Run.TButton")
+        self.btn_run.pack(side="left")
+        self.progress = ttk.Progressbar(f, mode="indeterminate", length=220, style="Fire.Horizontal.TProgressbar")
+        self.progress.pack(side="left", padx=12)
+        self.status = ttk.Label(f, text="Hazır.", style="Bar.TLabel", width=26)
         self.status.pack(side="left")
 
         # log
         lf = ttk.LabelFrame(main, text="İşlem günlüğü", padding=4)
         lf.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=(4, 0))
-        self.logbox = ScrolledText(lf, height=12, font=("Consolas", 9))
+        self.logbox = ScrolledText(lf, height=12, font=("Consolas", 9), bg="#140c0a", fg="#ffcf9e",
+                                   insertbackground="#ffcf9e", relief="flat", borderwidth=0,
+                                   selectbackground=TH["accent"])
+        self.logbox.vbar.configure(bg=TH["field"], troughcolor=TH["panel"], activebackground=TH["border"],
+                                   relief="flat", borderwidth=0)
         self.logbox.pack(fill="both", expand=True)
 
     def entry_row(self, f, r, l1, k1, l2, k2):
@@ -1646,6 +1791,7 @@ class App:
 
     def set_busy(self, busy, text=""):
         self.busy = busy
+        self.flames.set_busy(busy)
         self.btn_run.configure(state="disabled" if busy else "normal")
         if busy:
             self.progress.start(12)
