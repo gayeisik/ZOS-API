@@ -16,7 +16,8 @@ ARAYÜZ
 NASIL ÇALIŞIR
    1. Dosya OpticStudio'da (standalone) açılır ve hemen çıktı klasörüne
       "<ad>_ATERMAL" olarak kaydedilir. Bundan sonra her şey bu kopyada yapılır.
-   2. Çok configli dosyada seçilen config tutulur, diğer configler silinir.
+   2. Seçilen config tutulur (MakeSingleConfiguration), diğer configler ve
+      Multi-Configuration Editor'deki TÜM operandlar silinir: tek config.
    3. TCE: hava boşluklarının (gövde) TCE değeri girili değilse kullanıcının
       girdiği değer TCE'si 0 olan hava boşluklarına yazılır.
    4. Tüm variable'lar kaldırılır (Tools > Remove All Variables). Böylece
@@ -29,22 +30,23 @@ NASIL ÇALIŞIR
           seçilen yüzeyden sonra eklenir. Pickup yüzeyinin kalınlığı
           kompanzatörden pickup'tır: ölçek -1, offset 0. Böylece kompanzatör
           arasındaki grubu taşır, sonraki yüzeylerin konumu değişmez.
-   6. Make Thermal: ZOS-API'de Make Thermal aracı olmadığı için aynı yapı
-      elle kurulur (Zemax'in ZOS-API örneği 18'deki yöntem):
-        config 1 = nominal sıcaklık, config 2..N+1 = Tmin..Tmax eşit aralıklı.
-        TEMP, PRES; yarıçapı olan her yüzey için CRVT, kalınlığı olan her yüzey
-        için THIC, asferik katsayılar için PRAM. Config 2..N+1 hücreleri config
-        1'den THERMAL PICKUP. Sistemde "Adjust Index to Environment" açılır.
-        SDIA, CHZN ve mekanik çap operandları eklenmez, varsa silinir; böylece
-        LDE'de fixed olan çaplar her configde aynı kalır.
+   6. Termal configler OpticStudio'nun kendi MAKE THERMAL aracıyla kurulur
+      (MCE.RunTool_MakeThermal; "Sort By Surface" kapalı):
+        config 1 = nominal sıcaklık (sistemin Environment sıcaklığı),
+        config 2..N+1 = Tmin..Tmax. Binary 2 vb. yüzeylerin parametreleri,
+        GLSS operandları dahil her şey Make Thermal'in yaptığı gibidir.
+        TEMP ve PRES en üst satırlardadır.
+        SDIA, CHZN, MCSD (mekanik çap) operandları kullanıcı isterse kalır,
+        istemezse silinir; silinirse LDE'de fixed olan çaplar her configde
+        aynı kalır.
         Kompanzatörün THIC operandı: config 1 fixed (nominal), diğer configler
-        VARIABLE. Pickup yüzeyinin THIC operandı eklenmez (LDE pickup'ı çalışır).
-        Operandlar yüzey sırasına göre değil ADA göre sıralanır.
+        VARIABLE (yoksa THIC satırları arasına eklenir). Kompanzatörden pickup
+        eden yüzeyin THIC operandı silinir (LDE pickup'ı çalışır).
    7. Kompanzatör hareketi sınırı (± mm, 0 = sınır yok): her termal config için
       CONF + CTGT/CTLT operandları ile.
    8. Merit Function Editor temizlenir, Optimization Wizard kullanıcının
-      seçtiği image quality / type / reference / rings / arms ile TÜM configler
-      için MF kurar. DLS local optimizasyon (cycles kullanıcıdan).
+      seçtiği image quality / type / reference / rings / arms / Assume Axial
+      Symmetry ile TÜM configler ve TÜM fieldler için MF kurar. DLS local optimizasyon (cycles kullanıcıdan).
    9. Atermal dosya kaydedilir.
   10. MTF (FFT, polikromatik, tüm fieldler, T ve S) her sıcaklıkta hesaplanır.
       Nominal sıcaklığa göre MTF düşüşü kullanıcının verdiği yüzdeyi aşarsa
@@ -101,11 +103,6 @@ OUTPUT_FOLDER = "ATERMAL_ANALIZ"
 # (semi-diameter, chip zone, mechanical semi-diameter)
 MCE_REMOVE_TYPES = {"SDIA", "CHZN", "MCHI", "MCSD", "MSDI", "MECH"}
 
-# Surface types whose PRAM parameters 1..8 are aspheric coefficients
-ASPHERE_TYPES = ("even asphere", "odd asphere")
-# Surface types that need no thermal scaling of parameters
-PLAIN_TYPES = ("standard", "coordinate break", "even asphere", "odd asphere", "paraxial")
-
 DEFAULTS = {
     "file": "",
     "config": 1,
@@ -120,13 +117,14 @@ DEFAULTS = {
     "t_min": -40.0,
     "t_max": 70.0,
     "n_temps": 5,
-    "include_pram": True,
+    "keep_diameter_ops": False,    # keep SDIA / CHZN / MCSD from Make Thermal
     "criterion": "Wavefront",
     "mf_type": "RMS",
     "reference": "Centroid",
     "rings": 3,
     "arms": 6,
     "contrast_freq": 30.0,
+    "axial_symmetry": False,
     "cycles": "Automatic",
     "comp_limit": 0.0,
     "ca_margin_type": "mm",        # mm | %
@@ -141,7 +139,7 @@ DEFAULTS = {
 
 CRITERIA = ["Wavefront", "Spot", "Contrast", "Angular"]
 MF_TYPES = ["RMS", "PTV"]
-REFERENCES = ["Centroid", "Chief Ray", "Unreferenced", "Mean"]
+REFERENCES = ["Centroid", "Chief Ray", "Unreferenced"]
 ARMS = [6, 8, 10, 12]
 CYCLES = ["Automatic", "1", "5", "10", "50"]
 SAMPLE_SIZES = [32, 64, 128, 256]
@@ -465,24 +463,28 @@ class AthermalJob:
 
     # ----------------------------------------------------------- configs
     def keep_config(self):
+        """Keeps the chosen configuration only and empties the MCE (single config, no operands)."""
         mce = self.sys.MCE
         n = int(mce.NumberOfConfigurations)
         keep = int(self.cfg["config"])
         self.res["n_configs_orig"] = n
         self.res["config_kept"] = keep
-        if n <= 1:
-            self.log("Dosyada tek config var.")
-            return
         if not 1 <= keep <= n:
             raise RuntimeError("Seçilen config (%d) dosyada yok (config sayısı %d)." % (keep, n))
+        n_ops = int(mce.NumberOfOperands)
         mce.SetCurrentConfiguration(keep)
-        for c in range(n, 0, -1):
-            if c != keep:
-                mce.DeleteConfiguration(c)
+        mce.MakeSingleConfiguration()
+        while int(mce.NumberOfOperands) > 1:
+            mce.RemoveOperandAt(int(mce.NumberOfOperands))
+        if int(mce.NumberOfOperands) == 1 and mce_type_name(mce.GetOperandAt(1)) not in ("", "MOFF", "OFF"):
+            mce.RemoveOperandAt(1)
         if int(mce.NumberOfConfigurations) != 1:
-            raise RuntimeError("Configler silinemedi (kalan: %d)." % mce.NumberOfConfigurations)
-        mce.SetCurrentConfiguration(1)
-        self.log("Config %d tutuldu, diğer %d config silindi." % (keep, n - 1))
+            raise RuntimeError("Tek config'e indirilemedi (kalan: %d)." % mce.NumberOfConfigurations)
+        if n > 1:
+            self.log("Config %d tutuldu, diğer %d config silindi." % (keep, n - 1))
+        else:
+            self.log("Dosyada tek config vardı.")
+        self.log("Multi-Configuration Editor temizlendi (%d operand silindi): tek config." % n_ops)
 
     # ----------------------------------------------------------- TCE
     def apply_tce(self):
@@ -614,194 +616,159 @@ class AthermalJob:
 
     # ----------------------------------------------------------- make thermal
     def make_thermal(self):
+        """OpticStudio's own Make Thermal (MCE.RunTool_MakeThermal), then the compensator."""
         cfg = self.cfg
         mce = self.sys.MCE
-        lde = self.sys.LDE
         mce.SetCurrentConfiguration(1)
 
         t_nom = float(cfg["nominal_temp"])
         pres = float(cfg["pressure"])
         nt = int(cfg["n_temps"])
         t1, t2 = float(cfg["t_min"]), float(cfg["t_max"])
-        temps = [t1] if nt == 1 else [t1 + k * (t2 - t1) / (nt - 1) for k in range(nt)]
-        all_temps = [t_nom] + temps
-        self.res["temps"] = all_temps
-        self.res["nominal_temp"] = t_nom
-        self.res["pressure"] = pres
-        self.log("Sıcaklıklar: config 1 = %.2f °C (nominal), termal: %s °C" %
-                 (t_nom, ", ".join("%.2f" % t for t in temps)))
 
+        # Make Thermal takes the nominal temperature/pressure from the system environment
         env = self.sys.SystemData.Environment
         env.AdjustIndexToEnvironment = True
         env.Temperature = t_nom
         env.Pressure = pres
 
-        comp = self.res["comp_surface"]
-        picks = set(self.res["pickup_surfaces"])
+        # existingConfigurationIndex: the dialog's radio buttons ("Use existing configuration(s) as
+        # nominal" / "Delete existing configuration data"). With a single configuration both should
+        # give nominal + N configurations; the result is checked and the other choice is tried once.
+        before = os.path.join(self.res["out_dir"], "_once_make_thermal" + os.path.splitext(self.res["ath_path"])[1])
+        self.sys.SaveAs(before)
+        ncfg = 0
+        for idx in (0, 1):
+            if idx == 1:
+                self.log("Make Thermal %d config verdi, diğer seçenekle tekrar deneniyor." % ncfg)
+                if not self.sys.LoadFile(before, False):
+                    raise RuntimeError("Ara dosya yeniden açılamadı: %s" % before)
+                mce = self.sys.MCE
+                env = self.sys.SystemData.Environment
+            mce.SetCurrentConfiguration(1)
+            mce.RunTool_MakeThermal(idx, nt, t1, t2, False)
+            self.sys.UpdateStatus()
+            ncfg = int(mce.NumberOfConfigurations)
+            if ncfg == nt + 1:
+                break
+        self.sys.SaveAs(self.res["ath_path"])
+        try:
+            os.remove(before)
+        except OSError:
+            pass
+        if ncfg != nt + 1:
+            raise RuntimeError("Make Thermal %d config oluşturdu, beklenen %d (nominal + %d termal)." %
+                               (ncfg, nt + 1, nt))
 
-        # 1) operands that were already in the MCE (single configuration now)
-        existing = []
-        for r in range(1, int(mce.NumberOfOperands) + 1):
+        rows = self.mce_rows()
+        temp_row = next((r for r, (name, _) in rows.items() if name == "TEMP"), None)
+        if temp_row is None:
+            raise RuntimeError("Make Thermal sonrası MCE'de TEMP operandı yok.")
+        trow = mce.GetOperandAt(temp_row)
+        temps = [float(trow.GetOperandCell(c).DoubleValue) for c in range(1, ncfg + 1)]
+        self.res["temps"] = temps
+        self.res["nominal_temp"] = temps[0]
+        self.res["pressure"] = pres
+        self.log("Make Thermal (OpticStudio): %d config, sort by surface kapalı. Sıcaklıklar: %s °C" %
+                 (ncfg, ", ".join("%.2f" % t for t in temps)))
+        if abs(temps[0] - t_nom) > 1e-6:
+            self.warn("Nominal config sıcaklığı %.2f °C (istenen %.2f °C)." % (temps[0], t_nom))
+
+        # TEMP and PRES at the top (Make Thermal normally puts them there already)
+        self.move_to_top(["TEMP", "PRES"])
+
+        # SDIA / CHZN / mechanical semi-diameter operands: kept or removed (user option)
+        if not cfg["keep_diameter_ops"]:
+            removed = []
+            for r in range(int(mce.NumberOfOperands), 0, -1):
+                row = mce.GetOperandAt(r)
+                name = mce_type_name(row)
+                if name in MCE_REMOVE_TYPES:
+                    removed.append("%s %d" % (name, row.Param1))
+                    mce.RemoveOperandAt(r)
+            self.log("SDIA/CHZN/mekanik çap operandları silindi (%d satır): LDE'deki fixed çaplar her "
+                     "config'te aynı kalır." % len(removed))
+        else:
+            self.log("SDIA/CHZN/mekanik çap operandları Make Thermal'in koyduğu gibi bırakıldı.")
+
+        # pickup surfaces of the compensator follow it through their LDE pickup, not through the MCE
+        for r in range(int(mce.NumberOfOperands), 0, -1):
             row = mce.GetOperandAt(r)
-            name = mce_type_name(row)
-            if name in ("", "OFF"):
-                continue
-            if name in MCE_REMOVE_TYPES:
-                self.log("MCE'den kaldırıldı: %s %d" % (name, row.Param1))
-                continue
-            cell = row.GetOperandCell(1)
-            dtype = enum_str(cell.DataType) if hasattr(cell, "DataType") else "Double"
-            if dtype == "Integer":
-                val = cell.IntegerValue
-            elif dtype == "String":
-                val = str(cell.Value)
-            else:
-                val = cell.DoubleValue
-            sname = cell_solve_name(cell)
-            if sname not in ("Fixed", "Variable", "?"):
-                self.warn("Mevcut MCE operandı %s %d: %s solve'u sabit değere çevrildi." % (name, row.Param1, sname))
-            existing.append({"type": name, "p": (int(row.Param1), int(row.Param2), int(row.Param3)),
-                             "mode": "existing", "value": val, "dtype": dtype})
+            if mce_type_name(row) == "THIC" and int(row.Param1) in self.res["pickup_surfaces"]:
+                mce.RemoveOperandAt(r)
+                self.log("THIC %d (kompanzatör pickup yüzeyi) MCE'den silindi: LDE pickup'ı (-1 × komp) geçerli."
+                         % int(row.Param1))
 
-        # 2) thermal operands
-        thermal = [{"type": "TEMP", "p": (0, 0, 0), "mode": "temp"},
-                   {"type": "PRES", "p": (0, 0, 0), "mode": "pres"}]
-        n = lde.NumberOfSurfaces
-        skipped_types = set()
-        for i in range(1, n - 1):
-            s = lde.GetSurfaceAt(i)
-            typ = str(s.TypeName)
-            low = typ.lower()
-            is_cb = "coordinate" in low
-            # curvature
-            if not is_cb:
-                r = float(s.Radius)
-                if not (math.isinf(r) or abs(r) > 1e9 or r == 0):
-                    if "Pickup" in cell_solve_name(s.RadiusCell):
-                        self.log("S%d radius pickup: CRVT eklenmedi (pickup kaynağı ile değişir)." % i)
-                    else:
-                        thermal.append({"type": "CRVT", "p": (i, 0, 0), "mode": "thermal", "value": 1.0 / r})
-            # thickness
-            t = float(s.Thickness)
-            if i == comp:
-                thermal.append({"type": "THIC", "p": (i, 0, 0), "mode": "comp", "value": t})
-            elif i in picks:
-                self.log("S%d kalınlığı kompanzatörden pickup: THIC eklenmedi." % i)
-            elif "Pickup" in cell_solve_name(s.ThicknessCell):
-                self.log("S%d kalınlığı pickup: THIC eklenmedi (pickup kaynağı ile değişir)." % i)
-            elif t != 0 and abs(t) < 1e9:
-                thermal.append({"type": "THIC", "p": (i, 0, 0), "mode": "thermal", "value": t})
-            # aspheric coefficients
-            if cfg["include_pram"] and any(a in low for a in ASPHERE_TYPES):
-                for k in range(1, 9):
-                    try:
-                        v = float(surface_cell(s, "Par%d" % k).DoubleValue)
-                    except Exception:
-                        continue
-                    if v != 0:
-                        thermal.append({"type": "PRAM", "p": (i, k, 0), "mode": "thermal", "value": v})
-            if not any(low.startswith(p) for p in PLAIN_TYPES):
-                skipped_types.add("S%d (%s)" % (i, typ))
-        if skipped_types:
-            self.warn("Şu yüzeylerin özel parametreleri termal olarak ölçeklenmedi, kontrol edin: %s" %
-                      ", ".join(sorted(skipped_types)))
+        self.setup_comp_operand(ncfg)
 
-        keys = {(o["type"], o["p"]) for o in thermal}
-        kept = []
-        for o in existing:
-            if (o["type"], o["p"]) in keys:
-                self.log("Mevcut MCE operandı %s %s termal operand ile değiştirildi." % (o["type"], o["p"][0]))
-            else:
-                kept.append(o)
-        specs = kept + thermal
-        # sort by operand NAME (stable: same names stay in surface order)
-        specs.sort(key=lambda o: o["type"])
-
-        # 3) rebuild the MCE
-        while int(mce.NumberOfOperands) > 1:
-            mce.RemoveOperandAt(int(mce.NumberOfOperands))
-        while int(mce.NumberOfConfigurations) < len(all_temps):
-            mce.AddConfiguration(False)
-        ncfg = int(mce.NumberOfConfigurations)
-        if ncfg != len(all_temps):
-            raise RuntimeError("Config sayısı %d, beklenen %d." % (ncfg, len(all_temps)))
-
-        MCOT = ZOSAPI.Editors.MCE.MultiConfigOperandType
-        thermal_st = solve_type("ThermalPickup", "Thermal")
         counts = {}
-        self.comp_row = None
-        with fast_edits(self.zos):
-            self.write_mce_rows(mce, specs, all_temps, pres, ncfg, MCOT, thermal_st, counts)
-        self.after_mce(mce, specs, all_temps, ncfg, comp, counts)
-
-    def write_mce_rows(self, mce, specs, all_temps, pres, ncfg, MCOT, thermal_st, counts):
-        """Writes every MCE row and cell (many cells: run with system updates off)."""
-        for k, spec in enumerate(specs, start=1):
-            row = mce.GetOperandAt(1) if k == 1 else mce.AddOperand()
-            if not hasattr(MCOT, spec["type"]):
-                raise RuntimeError("MCE operand tipi bulunamadı: %s" % spec["type"])
-            row.ChangeType(getattr(MCOT, spec["type"]))
-            if mce_type_name(row) != spec["type"]:
-                raise RuntimeError("MCE satırı %d %s yapılamadı." % (k, spec["type"]))
-            for attr, val in zip(("Param1", "Param2", "Param3"), spec["p"]):
-                try:
-                    setattr(row, attr, int(val))
-                except Exception:
-                    if val:
-                        raise
-            for c in range(1, ncfg + 1):
-                cell = row.GetOperandCell(c)
-                mode = spec["mode"]
-                if mode == "temp":
-                    set_fixed(cell, all_temps[c - 1])
-                elif mode == "pres":
-                    set_fixed(cell, pres)
-                elif mode == "existing":
-                    set_fixed(cell, spec["value"], spec["dtype"])
-                elif mode == "comp":
-                    set_fixed(cell, spec["value"])
-                    if c > 1:
-                        cell.MakeSolveVariable()
-                elif c == 1:
-                    set_fixed(cell, spec["value"])
-                else:
-                    sd = cell.CreateSolveType(thermal_st)
-                    sub = solve_sub(sd, "ThermalPickup")
-                    if sub is not None and hasattr(sub, "Configuration"):
-                        sub.Configuration = 1
-                    cell.SetSolveData(sd)
-                    if "Thermal" not in cell_solve_name(cell):
-                        raise RuntimeError("%s %d config %d hücresine thermal pickup yazılamadı." %
-                                           (spec["type"], spec["p"][0], c))
-            if spec["mode"] == "comp":
-                self.comp_row = k
-            counts[spec["type"]] = counts.get(spec["type"], 0) + 1
-
-    def after_mce(self, mce, specs, all_temps, ncfg, comp, counts):
-        if self.comp_row is None:
-            raise RuntimeError("Kompanzatörün THIC operandı oluşturulamadı.")
-        comp_cells = [cell_solve_name(mce.GetOperandAt(self.comp_row).GetOperandCell(c)) for c in range(1, ncfg + 1)]
-        if comp_cells[0] == "Variable" or any(x != "Variable" for x in comp_cells[1:]):
-            raise RuntimeError("Kompanzatör hücreleri beklenen gibi değil: %s" % comp_cells)
-
-        self.sys.UpdateStatus()
+        for name, _ in self.mce_rows().values():
+            counts[name] = counts.get(name, 0) + 1
         self.res["mce_counts"] = counts
+        self.sys.UpdateStatus()
         self.log("MCE: %d operand, %d config. Operand sayıları: %s" % (
             mce.NumberOfOperands, ncfg, ", ".join("%s=%d" % kv for kv in sorted(counts.items()))))
-        self.log("Kompanzatör: MCE satırı %d (THIC %d), config 1 fixed, config 2..%d variable." %
-                 (self.comp_row, comp, ncfg))
 
-        # sanity check: a thermal THIC must change with temperature
-        for k, spec in enumerate(specs, start=1):
-            if spec["type"] == "THIC" and spec["mode"] == "thermal":
-                row = mce.GetOperandAt(k)
-                v1 = row.GetOperandCell(1).DoubleValue
-                vn = row.GetOperandCell(ncfg).DoubleValue
-                self.log("Kontrol: THIC %d  %.2f °C: %.6f  →  %.2f °C: %.6f mm" %
-                         (spec["p"][0], all_temps[0], v1, all_temps[-1], vn))
-                if abs(vn - v1) < 1e-12 and all_temps[-1] != all_temps[0]:
-                    self.warn("THIC %d sıcaklıkla değişmiyor: malzeme/TCE verisini kontrol edin." % spec["p"][0])
-                break
+    def mce_rows(self):
+        mce = self.sys.MCE
+        out = {}
+        for r in range(1, int(mce.NumberOfOperands) + 1):
+            row = mce.GetOperandAt(r)
+            out[r] = (mce_type_name(row), int(row.Param1))
+        return out
+
+    def move_to_top(self, names):
+        """Moves the given operands (in this order) to the top rows, keeping their cells."""
+        mce = self.sys.MCE
+        ncfg = int(mce.NumberOfConfigurations)
+        for pos, name in enumerate(names, start=1):
+            rows = self.mce_rows()
+            r = next((k for k, (n, _) in rows.items() if n == name), None)
+            if r is None or r == pos:
+                continue
+            src = mce.GetOperandAt(r)
+            vals = [float(src.GetOperandCell(c).DoubleValue) for c in range(1, ncfg + 1)]
+            mce.RemoveOperandAt(r)
+            row = mce.InsertNewOperandAt(pos)
+            row.ChangeType(getattr(ZOSAPI.Editors.MCE.MultiConfigOperandType, name))
+            for c, v in enumerate(vals, start=1):
+                set_fixed(row.GetOperandCell(c), v)
+            self.log("%s operandı %d. satıra alındı." % (name, pos))
+
+    def setup_comp_operand(self, ncfg):
+        """Compensator THIC: config 1 fixed (nominal), the thermal configurations variable."""
+        mce = self.sys.MCE
+        comp = self.res["comp_surface"]
+        t0 = self.res["comp_nominal"]
+        rows = self.mce_rows()
+        r = next((k for k, (n, p) in rows.items() if n == "THIC" and p == comp), None)
+        if r is None:
+            # Make Thermal adds no THIC for a zero thickness: insert it among the THIC rows (surface order)
+            thic = [(k, p) for k, (n, p) in rows.items() if n == "THIC"]
+            after = [k for k, p in thic if p < comp]
+            if after:
+                r = max(after) + 1
+            elif thic:
+                r = min(k for k, _ in thic)
+            else:
+                r = int(mce.NumberOfOperands) + 1
+            row = mce.InsertNewOperandAt(r) if r <= int(mce.NumberOfOperands) else mce.AddOperand()
+            r = r if r <= int(mce.NumberOfOperands) else int(mce.NumberOfOperands)
+            row.ChangeType(ZOSAPI.Editors.MCE.MultiConfigOperandType.THIC)
+            row.Param1 = comp
+            self.log("Kompanzatör için THIC %d operandı eklendi (satır %d)." % (comp, r))
+        row = mce.GetOperandAt(r)
+        for c in range(1, ncfg + 1):
+            cell = row.GetOperandCell(c)
+            set_fixed(cell, t0)
+            if c > 1:
+                cell.MakeSolveVariable()
+        cells = [cell_solve_name(row.GetOperandCell(c)) for c in range(1, ncfg + 1)]
+        if cells[0] == "Variable" or any(x != "Variable" for x in cells[1:]):
+            raise RuntimeError("Kompanzatör hücreleri beklenen gibi değil: %s" % cells)
+        self.comp_row = r
+        self.log("Kompanzatör: MCE satırı %d (THIC %d), config 1 fixed (%.6f), config 2..%d variable." %
+                 (r, comp, t0, ncfg))
 
     # ----------------------------------------------------------- merit function
     def build_merit_function(self):
@@ -814,53 +781,31 @@ class AthermalJob:
                 mfe.RemoveOperandAt(int(mfe.NumberOfOperands))
         self.log("Merit Function Editor temizlendi.")
 
-        wiz = None
-        for name in ("SEQOptimizationWizard2", "SEQOptimizationWizard"):
-            try:
-                wiz = getattr(mfe, name)
-                if wiz is not None:
-                    self.log("Sihirbaz: %s" % name)
-                    break
-            except Exception:
-                wiz = None
-        if wiz is None:
-            raise RuntimeError("Optimization Wizard'a erişilemedi.")
-        props = sorted(p for p in dir(wiz) if p[:1].isupper())
-        self.log("Sihirbaz özellikleri: %s" % ", ".join(props))
-
+        wiz = mfe.SEQOptimizationWizard2
+        W = ZOSAPI.Wizards
         crit = cfg["criterion"]
-        crit_int = {"Wavefront": 0, "Spot": 1}.get(crit)
-        crit_names = {"Wavefront": ["Wavefront"], "Spot": ["Spot", "SpotRadius"],
-                      "Contrast": ["Contrast", "MTF"], "Angular": ["AngularRadius", "Angular"]}[crit]
-        set_option(wiz, ["Criterion", "Data", "ImageQuality"], crit_names, crit_int, None, self.log, "Image quality")
-        set_option(wiz, ["Type", "OptimizationType"], [cfg["mf_type"], "PeakToValley" if cfg["mf_type"] == "PTV" else "RMS"],
-                   MF_TYPES.index(cfg["mf_type"]), None, self.log, "Type")
         ref = cfg["reference"]
-        ref_names = {"Centroid": ["Centroid"], "Chief Ray": ["ChiefRay", "Chief"],
-                     "Unreferenced": ["Unreferenced", "None"], "Mean": ["Mean"]}[ref]
-        set_option(wiz, ["Reference"], ref_names, REFERENCES.index(ref), None, self.log, "Reference")
-        set_option(wiz, ["PupilIntegrationMethod", "PupilIntegration"], ["GaussianQuadrature", "Gaussian"], 0, None,
-                   self.log, "Pupil integration", required=False)
-        # an int Ring/Rings property is the drop-down index (0 = 1 ring), an enum is matched by its number
-        set_option(wiz, ["Rings", "Ring"], None, int(cfg["rings"]) - 1, int(cfg["rings"]), self.log,
-                   "Rings (%d ring; tamsayı ise indeks = ring-1)" % int(cfg["rings"]))
-        set_option(wiz, ["Arms", "Arm"], None, ARMS.index(int(cfg["arms"])), int(cfg["arms"]), self.log, "Arms")
+        wiz.Criterion = getattr(W.CriterionTypes, crit)
+        wiz.Type = getattr(W.OptimizationTypes, cfg["mf_type"])
+        wiz.Reference = getattr(W.ReferenceTypes, {"Chief Ray": "ChiefRay"}.get(ref, ref))
         if crit == "Contrast":
-            set_number(wiz, ["SpatialFrequency", "Frequency"], float(cfg["contrast_freq"]), self.log, "Frequency")
-        set_option(wiz, ["Configuration", "ConfigurationNumber"], ["All", "AllConfigurations"], 0, None, self.log,
-                   "Configuration", required=False)
-        for name, val in (("UseAllConfigurations", True), ("IsGlassUsed", False), ("IsAirUsed", False)):
-            if hasattr(wiz, name):
-                try:
-                    setattr(wiz, name, val)
-                except Exception:
-                    pass
-        for name in ("StartAt", "OverallWeight"):
-            if hasattr(wiz, name):
-                try:
-                    setattr(wiz, name, 1)
-                except Exception:
-                    pass
+            wiz.SpatialFrequency = float(cfg["contrast_freq"])
+        wiz.UseGaussianQuadrature = True
+        wiz.UseRectangularArray = False
+        wiz.Rings = int(cfg["rings"])
+        wiz.Arms = getattr(W.PupilArmsCount, "Arms_%d" % int(cfg["arms"]))
+        wiz.UseAllConfigurations = True
+        wiz.UseAllFields = True
+        wiz.AssumeAxialSymmetry = bool(cfg["axial_symmetry"])
+        wiz.AddFavoriteOperands = False
+        wiz.UseGlassBoundaryValues = False
+        wiz.UseAirBoundaryValues = False
+        wiz.StartAt = 1
+        wiz.OverallWeight = 1.0
+        self.log("Sihirbaz: %s, %s, %s, Gaussian quadrature %d ring, %s, tüm configler, tüm fieldler, "
+                 "Assume Axial Symmetry %s" % (enum_str(wiz.Criterion), enum_str(wiz.Type), enum_str(wiz.Reference),
+                                              int(wiz.Rings), enum_str(wiz.Arms),
+                                              "açık" if wiz.AssumeAxialSymmetry else "kapalı"))
         wiz.Apply()
         n_wiz = int(mfe.NumberOfOperands)
         if n_wiz <= 1:
@@ -892,9 +837,10 @@ class AthermalJob:
         else:
             self.log("Kompanzatör hareketi sınırlandırılmadı.")
         self.res["mf_rows"] = int(mfe.NumberOfOperands)
-        self.res["mf_settings"] = "%s, %s, %s, %d ring, %d arm%s" % (
+        self.res["mf_settings"] = "%s, %s, %s, %d ring, %d arm%s, Assume Axial Symmetry %s" % (
             crit, cfg["mf_type"], ref, int(cfg["rings"]), int(cfg["arms"]),
-            (", %.3f cyc/mm" % float(cfg["contrast_freq"])) if crit == "Contrast" else "")
+            (", %.3f cyc/mm" % float(cfg["contrast_freq"])) if crit == "Contrast" else "",
+            "açık" if cfg["axial_symmetry"] else "kapalı")
 
     # ----------------------------------------------------------- optimize
     def optimize(self):
@@ -1094,25 +1040,6 @@ class AthermalJob:
                  (len(rows), self.res["ca_margin_text"], len(skipped)))
 
 
-class fast_edits:
-    """zos_common.hizli_mod (system updates off while writing many cells) when the
-    shared module is in use; does nothing otherwise (e.g. in tests)."""
-
-    def __init__(self, zos):
-        zc = getattr(zos, "zc", None)
-        self.ctx = zc.hizli_mod(zos.system, zos.app) if zc is not None else None
-
-    def __enter__(self):
-        if self.ctx is not None:
-            self.ctx.__enter__()
-        return self
-
-    def __exit__(self, *exc):
-        if self.ctx is not None:
-            return self.ctx.__exit__(*exc)
-        return False
-
-
 def set_fixed(cell, value, dtype="Double"):
     try:
         cell.MakeSolveFixed()
@@ -1131,68 +1058,6 @@ def mfe_type_name(row):
         return enum_str(row.Type).strip().upper()
     except Exception:
         return ""
-
-
-def set_option(obj, prop_names, enum_names, int_value, digit, log, label, required=True):
-    """Sets a wizard option that may be an int or an enum, depending on the API version."""
-    for name in prop_names:
-        try:
-            if not hasattr(obj, name):
-                continue
-            cur = getattr(obj, name)
-        except Exception:
-            continue
-        if isinstance(cur, bool):
-            continue
-        etype = net_enum_type(cur)
-        if etype is None:
-            if int_value is None:
-                raise RuntimeError("%s: bu API sürümünde '%s' tamsayı, seçim desteklenmiyor." % (label, name))
-            setattr(obj, name, int(int_value))
-            log("  %s: %s = %d" % (label, name, int(int_value)))
-            return True
-        names = [str(x) for x in System.Enum.GetNames(etype)]
-        pick = None
-        if digit is not None:
-            for x in names:
-                if re.findall(r"\d+", x) == [str(digit)]:
-                    pick = x
-                    break
-        if pick is None and enum_names:
-            low = {x.lower(): x for x in names}
-            for cand in enum_names:
-                if cand.lower() in low:
-                    pick = low[cand.lower()]
-                    break
-            if pick is None:
-                for cand in enum_names:
-                    for x in names:
-                        if cand.lower() in x.lower():
-                            pick = x
-                            break
-                    if pick:
-                        break
-        if pick is None:
-            raise RuntimeError("%s: '%s' seçeneği bulunamadı. Mevcut seçenekler: %s" %
-                               (label, enum_names or digit, ", ".join(names)))
-        try:
-            setattr(obj, name, getattr(type(cur), pick))
-        except Exception:
-            setattr(obj, name, System.Enum.Parse(etype, pick))
-        log("  %s: %s = %s" % (label, name, enum_str(getattr(obj, name))))
-        return True
-    if required:
-        raise RuntimeError("%s: sihirbazda %s özelliği yok." % (label, " / ".join(prop_names)))
-    return False
-
-
-def set_number(obj, prop_names, value, log, label):
-    for name in prop_names:
-        if hasattr(obj, name):
-            setattr(obj, name, value)
-            log("  %s: %s = %s" % (label, name, getattr(obj, name)))
-            return
-    raise RuntimeError("%s: sihirbazda %s özelliği yok." % (label, " / ".join(prop_names)))
 
 
 # =============================================================================
@@ -1390,6 +1255,8 @@ def write_report(res, pdf_path):
             L.append("Config: dosyada tek config vardı.")
         L.append("Sıcaklık: nominal %.2f °C, aralık %.2f … %.2f °C, %d termal config (toplam %d config), basınç %.3f atm"
                  % (res["nominal_temp"], min(temps[1:]), max(temps[1:]), len(temps) - 1, len(temps), res["pressure"]))
+        L.append("Termal configler: OpticStudio Make Thermal (sort by surface kapalı), SDIA/CHZN/MCSD %s"
+                 % ("korundu" if st.get("keep_diameter_ops") else "silindi"))
         L.append("TCE: %s" % res.get("tce_info", "-"))
         comp_txt = "S%d" % res["comp_surface"]
         if res.get("comp_inserted"):
@@ -1662,14 +1529,14 @@ class App:
         f.columnconfigure(1, weight=1)
 
         # 4. temperature
-        f = ttk.LabelFrame(left, text="4. Sıcaklık (Make Thermal)", padding=6)
+        f = ttk.LabelFrame(left, text="4. Sıcaklık (OpticStudio Make Thermal, sort by surface kapalı)", padding=6)
         f.pack(fill="x", pady=3)
         self.entry_row(f, 0, "Nominal sıcaklık (°C):", "nominal_temp", "Basınç (atm):", "pressure")
         self.entry_row(f, 1, "Min sıcaklık (°C):", "t_min", "Max sıcaklık (°C):", "t_max")
         ttk.Label(f, text="Termal config sayısı:").grid(row=2, column=0, sticky="w")
         ttk.Spinbox(f, from_=1, to=50, textvariable=self.v["n_temps"], width=8,
                     command=self.update_states).grid(row=2, column=1, sticky="w")
-        ttk.Checkbutton(f, text="Asferik katsayılar da ölçeklensin (PRAM)", variable=self.v["include_pram"]).grid(
+        ttk.Checkbutton(f, text="SDIA, CHZN, MCSD operandları kalsın", variable=self.v["keep_diameter_ops"]).grid(
             row=2, column=2, columnspan=2, sticky="w")
         self.temp_preview = ttk.Label(f, text="", foreground="#555", wraplength=560)
         self.temp_preview.grid(row=3, column=0, columnspan=4, sticky="w")
@@ -1686,8 +1553,10 @@ class App:
         ttk.Label(f, text="Contrast frekansı:").grid(row=2, column=2, sticky="w")
         self.e_cfreq = ttk.Entry(f, textvariable=self.v["contrast_freq"], width=10)
         self.e_cfreq.grid(row=2, column=3, sticky="w")
-        ttk.Label(f, text="Merit Function Editor önce tamamen temizlenir.", foreground="#555").grid(
+        ttk.Checkbutton(f, text="Assume Axial Symmetry (dönel simetrik say)", variable=self.v["axial_symmetry"]).grid(
             row=3, column=0, columnspan=4, sticky="w")
+        ttk.Label(f, text="Merit Function Editor önce tamamen temizlenir; tüm configler ve tüm fieldler.",
+                  foreground="#555").grid(row=4, column=0, columnspan=4, sticky="w")
 
         # 6. optimization
         f = ttk.LabelFrame(right, text="6. Optimizasyon", padding=6)
