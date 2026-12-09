@@ -1213,13 +1213,12 @@ def write_csv_files(res):
         for r in res["mtf_rows"]:
             w.writerow([r[0], "%.3f" % r[1], r[2], "%.4f" % r[3], "%.4f" % r[4], "%.4f" % r[5],
                         fmt(r[6], 2), fmt(r[7], 2)])
-    if res.get("ca_rows") is not None:     # only when a clear aperture file was made
-        with open(os.path.join(d, base + "_ClearAperture.csv"), "w", newline="", encoding="utf-8-sig") as f:
-            w = csv.writer(f, delimiter=";")
-            w.writerow(["Yuzey", "Yorum", "Max yari cap - tum configler (mm)", "Pay (mm)",
-                        "CA yari cap (mm)", "Mekanik yari cap (mm)"])
-            for r in res["ca_rows"]:
-                w.writerow([r[0], r[1], "%.4f" % r[2], "%.4f" % r[3], "%.4f" % r[4], fmt(r[5])])
+    with open(os.path.join(d, base + "_ClearAperture.csv"), "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["Yuzey", "Yorum", "Max yari cap - tum configler (mm)", "Pay (mm)",
+                    "CA yari cap (mm)", "Mekanik yari cap (mm)"])
+        for r in res["ca_rows"]:
+            w.writerow([r[0], r[1], "%.4f" % r[2], "%.4f" % r[3], "%.4f" % r[4], fmt(r[5])])
     if res.get("paraxial"):
         with open(os.path.join(d, base + "_EFL_Boy.csv"), "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
@@ -1242,8 +1241,7 @@ def write_report(res, pdf_path):
         fig = plt.figure(figsize=A4)
         page["no"] += 1
         fig.text(0.5, 0.965, title, ha="center", va="top", **title_font)
-        fig.text(0.5, 0.015, "%s  |  %s  |  sayfa %d" % (res["base"], res.get("report_kind", "Atermal analiz raporu"),
-                                                        page["no"]),
+        fig.text(0.5, 0.015, "%s  |  Atermal analiz raporu  |  sayfa %d" % (res["base"], page["no"]),
                  ha="center", fontsize=7, color="0.4")
         return fig
 
@@ -1291,10 +1289,9 @@ def write_report(res, pdf_path):
         # ---- page 1: summary
         L = []
         L.append("## Dosyalar")
-        L.append("%s (değiştirilmedi): %s" % (res.get("src_label", "Orijinal"), os.path.basename(res["src"])))
-        L.append("%s: %s" % (res.get("ath_label", "Atermal dosya"), os.path.basename(res["ath_path"])))
-        if res.get("ca_path"):
-            L.append("Clear aperture dosyası: %s" % os.path.basename(res["ca_path"]))
+        L.append("Orijinal (değiştirilmedi): %s" % os.path.basename(res["src"]))
+        L.append("Atermal dosya: %s" % os.path.basename(res["ath_path"]))
+        L.append("Clear aperture dosyası: %s" % os.path.basename(res["ca_path"]))
         L.append("Klasör: %s" % res["out_dir"])
         L.append("Tarih: %s" % res["date"])
         L.append("")
@@ -1324,10 +1321,7 @@ def write_report(res, pdf_path):
         dmode = st.get("mtf_drop_mode", "absolute")
         L.append("MTF düşüş uyarı sınırı: %.1f %s, nominal sıcaklığa göre, %s" %
                  (float(st["mtf_drop_limit"]), drop_unit(dmode), drop_text(dmode)))
-        if res.get("ca_rows") is not None:
-            L.append("Clear aperture payı: %s (yarı çapa eklendi)" % res.get("ca_margin_text", "-"))
-        for line in res.get("extra_summary", []):
-            L.append(line)
+        L.append("Clear aperture payı: %s (yarı çapa eklendi)" % res.get("ca_margin_text", "-"))
         L.append("")
         L.append("## Kompanzatör hareketi")
         L.append("%-8s %12s %22s %20s" % ("Config", "Sıcaklık °C", "Kalınlık (mm)", "Hareket Δ (mm)"))
@@ -1342,7 +1336,7 @@ def write_report(res, pdf_path):
                 L.extend(wrap("• " + w, 110))
         else:
             L.append("Uyarı yok.")
-        text_pages(pdf, res.get("report_title", "Atermalizasyon Raporu - Özet"), L, size=8.5)
+        text_pages(pdf, "Atermalizasyon Raporu - Özet", L, size=8.5)
 
         # ---- page: compensator motion and MTF vs temperature
         fig = new_page("Kompanzatör hareketi ve sıcaklıkla MTF")
@@ -1422,19 +1416,18 @@ def write_report(res, pdf_path):
             table_pages(pdf, "EFL, toplam boy ve son boşluk", header, rows,
                         col_w=[0.08, 0.09, 0.22, 0.22, 0.22, 0.15], note="Parantez içi: nominal config'e göre fark.")
 
-        # ---- clear aperture (only when a CA file was made)
-        if res.get("ca_rows") is not None:
-            header = ["Yüzey", "Yorum", "Max yarı çap (tüm configler)", "Pay", "CA yarı çap", "Mek. yarı çap"]
-            rows = [["S%d" % r[0], r[1][:18], "%.4f" % r[2], "%.4f" % r[3], "%.4f" % r[4], fmt(r[5])]
-                    for r in res["ca_rows"]]
-            note = ("CA dosyası tek config'tir (nominal). Nominal tasarımda çapı fixed olmayan yüzeylere atermal dosyanın "
-                    "kopyasında OpticStudio'nun 'Maximum' çap solve'u verildi (tüm configler içinde en büyük yarı çap); bu "
-                    "değere pay (%s) eklenip fixed yapıldı, sonra diğer configler silindi. Mekanik yarı çap = CA + chip "
-                    "zone. Birimler mm." % res.get("ca_margin_text", "-"))
-            table_pages(pdf, "Clear aperture", header, rows, col_w=[0.08, 0.2, 0.24, 0.12, 0.16, 0.16], note=note)
-            if res.get("ca_skipped"):
-                text_pages(pdf, "Clear aperture: dokunulmayan yüzeyler",
-                           ["S%d: %s" % (i, why) for i, why in res["ca_skipped"]], size=9)
+        # ---- clear aperture
+        header = ["Yüzey", "Yorum", "Max yarı çap (tüm configler)", "Pay", "CA yarı çap", "Mek. yarı çap"]
+        rows = [["S%d" % r[0], r[1][:18], "%.4f" % r[2], "%.4f" % r[3], "%.4f" % r[4], fmt(r[5])]
+                for r in res["ca_rows"]]
+        note = ("CA dosyası tek config'tir (nominal). Nominal tasarımda çapı fixed olmayan yüzeylere atermal dosyanın "
+                "kopyasında OpticStudio'nun 'Maximum' çap solve'u verildi (tüm configler içinde en büyük yarı çap); bu "
+                "değere pay (%s) eklenip fixed yapıldı, sonra diğer configler silindi. Mekanik yarı çap = CA + chip "
+                "zone. Birimler mm." % res.get("ca_margin_text", "-"))
+        table_pages(pdf, "Clear aperture", header, rows, col_w=[0.08, 0.2, 0.24, 0.12, 0.16, 0.16], note=note)
+        if res.get("ca_skipped"):
+            text_pages(pdf, "Clear aperture: dokunulmayan yüzeyler",
+                       ["S%d: %s" % (i, why) for i, why in res["ca_skipped"]], size=9)
 
         # ---- log
         text_pages(pdf, "İşlem günlüğü", [ln for msg in res["log"] for ln in wrap(msg, 120)], size=7, per_page=80)
@@ -1566,10 +1559,8 @@ class FlameHeader:
         ("#ffd860", 0.04, 0.14, 3.1, 2.8),
     )
 
-    def __init__(self, parent, height=92, title="ATERMAL ANALİZ VE ATERMALİZASYON",
-                 sub="OpticStudio Make Thermal  •  kompanzatör  •  MTF  •  clear aperture  •  PDF rapor"):
+    def __init__(self, parent, height=92):
         import random
-        self.title, self.sub = title, sub
         self.h = height
         self.c = tk.Canvas(parent, height=height, highlightthickness=0, bg="#140806")
         self.c.pack(fill="x", side="top")
@@ -1628,25 +1619,17 @@ class FlameHeader:
         for k in range(5):
             c.create_line(x0 + 15, y0 + 6 + 9 * k, x0 + 20, y0 + 6 + 9 * k, fill="#fff1e0")
         # title with a soft shadow
-        title = self.title
-        sub = self.sub
+        title = "ATERMAL ANALİZ VE ATERMALİZASYON"
+        sub = "OpticStudio Make Thermal  •  kompanzatör  •  MTF  •  clear aperture  •  PDF rapor"
         for dx, dy, col in ((2, 2, "#1a0503"), (0, 0, "#fff4e6")):
             c.create_text(70 + dx, 30 + dy, text=title, anchor="w", fill=col, font=("Segoe UI", 20, "bold"))
         c.create_text(72, 60, text=sub, anchor="w", fill="#ffd9a8", font=("Segoe UI", 10))
 
 
 class App:
-    """mode "full": athermalization of a design (athermal file + clear aperture file).
-    mode "ca": analysis of a finished clear aperture file (see Atermal_CA_Analizi.py)."""
-
-    def __init__(self, mode="full", window_title="ZOS-API Atermal Analiz ve Atermalizasyon", header=None,
-                 settings_file=None, job_class=None):
-        self.mode = mode
-        self.header = header or {}
-        self.settings_file = settings_file or SETTINGS_FILE
-        self.job_class = job_class or AthermalJob
+    def __init__(self):
         self.root = tk.Tk()
-        self.root.title(window_title)
+        self.root.title("ZOS-API Atermal Analiz ve Atermalizasyon")
         self.root.geometry("1280x980")
         apply_theme(self.root)
         self.ui = queue.Queue()
@@ -1657,7 +1640,7 @@ class App:
         self.loaded_path = ""
         self.busy = False
 
-        s = load_settings(self.settings_file)
+        s = load_settings()
         self.v = {}
         for k, val in s.items():
             if isinstance(val, bool):
@@ -1679,7 +1662,7 @@ class App:
     # ---------------------------------------------------------------- layout
     def build(self):
         root = self.root
-        self.flames = FlameHeader(root, **self.header)
+        self.flames = FlameHeader(root)
         tk.Frame(root, height=3, bg=TH["accent"]).pack(fill="x")
         main = ttk.Frame(root, padding=6)
         main.pack(fill="both", expand=True)
@@ -1708,8 +1691,7 @@ class App:
 
         # 2. TCE
         f = ttk.LabelFrame(left, text="2. Gövde TCE (hava boşlukları)", padding=6)
-        if self.mode != "ca":           # the CA file already carries its TCE values
-            f.pack(fill="x", pady=3)
+        f.pack(fill="x", pady=3)
         self.tce_info = ttk.Label(f, text="-", style="Hint.TLabel")
         self.tce_info.grid(row=0, column=0, columnspan=4, sticky="w")
         ttk.Radiobutton(f, text="TCE girili, mevcut değerleri kullan", variable=self.v["tce_mode"], value="existing",
@@ -1731,7 +1713,6 @@ class App:
         self.cb_comp.grid(row=1, column=1, sticky="we")
         ttk.Radiobutton(f, text="Belli değil, eklensin", variable=self.v["comp_mode"], value="insert",
                         command=self.update_states).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        insert_row_start = 2
         ttk.Label(f, text="Komp yüzeyi bu yüzeyden sonra:").grid(row=3, column=0, sticky="w", padx=(18, 0))
         self.cb_after = ttk.Combobox(f, textvariable=self.v["comp_after_lbl"], state="disabled", width=50)
         self.cb_after.grid(row=3, column=1, sticky="we")
@@ -1741,12 +1722,6 @@ class App:
         ttk.Label(f, text="Pickup: kompanzatör kalınlığı × (−1), offset 0. Yüzey numaraları dosyanın şu anki halidir.",
                   style="Hint.TLabel").grid(row=5, column=0, columnspan=2, sticky="w", padx=(18, 0))
         f.columnconfigure(1, weight=1)
-        if self.mode == "ca":           # the CA file already has its compensator
-            for w in f.grid_slaves():
-                if int(w.grid_info()["row"]) >= insert_row_start:
-                    w.grid_remove()
-            ttk.Label(f, text="CA dosyasındaki kompanzatör yüzeyini seçin.", style="Hint.TLabel").grid(
-                row=6, column=0, columnspan=2, sticky="w", padx=(18, 0))
 
         # 4. temperature
         f = ttk.LabelFrame(left, text="4. Sıcaklık (OpticStudio Make Thermal, sort by surface kapalı)", padding=6)
@@ -1756,12 +1731,8 @@ class App:
         ttk.Label(f, text="Termal config sayısı:").grid(row=2, column=0, sticky="w")
         ttk.Spinbox(f, from_=1, to=50, textvariable=self.v["n_temps"], width=8,
                     command=self.update_states).grid(row=2, column=1, sticky="w")
-        if self.mode == "ca":
-            ttk.Label(f, text="SDIA/CHZN/MCSD silinir: CA çapları her\nsıcaklıkta fixed kalır.",
-                      style="Hint.TLabel").grid(row=2, column=2, columnspan=2, sticky="w")
-        else:
-            ttk.Checkbutton(f, text="SDIA, CHZN, MCSD operandları kalsın",
-                            variable=self.v["keep_diameter_ops"]).grid(row=2, column=2, columnspan=2, sticky="w")
+        ttk.Checkbutton(f, text="SDIA, CHZN, MCSD operandları kalsın", variable=self.v["keep_diameter_ops"]).grid(
+            row=2, column=2, columnspan=2, sticky="w")
         self.temp_preview = ttk.Label(f, text="", style="Hint.TLabel", wraplength=560)
         self.temp_preview.grid(row=3, column=0, columnspan=4, sticky="w")
         for k in ("nominal_temp", "t_min", "t_max", "n_temps"):
@@ -1797,8 +1768,7 @@ class App:
 
         # 7. clear aperture
         f = ttk.LabelFrame(right, text="7. Clear aperture (tüm configlerin max çapı)", padding=6)
-        if self.mode != "ca":           # no new clear aperture file in the analysis
-            f.pack(fill="x", pady=3)
+        f.pack(fill="x", pady=3)
         ttk.Label(f, text="Üretilebilirlik payı:").grid(row=0, column=0, sticky="w")
         ttk.Entry(f, textvariable=self.v["ca_margin"], width=10).grid(row=0, column=1, sticky="w")
         ttk.Radiobutton(f, text="mm", variable=self.v["ca_margin_type"], value="mm").grid(row=0, column=2, sticky="w")
@@ -1950,8 +1920,7 @@ class App:
             len(surfs), n, info["n_mce_ops"], ", AFOKAL" if info["afocal"] else ""))
         if info["n_air_tce"] == 0:
             t = "Hava boşluklarında TCE girili DEĞİL (%d hava boşluğunun hiçbirinde)." % info["n_air"]
-            if self.mode != "ca":
-                self.v["tce_mode"].set("enter")
+            self.v["tce_mode"].set("enter")
         else:
             t = "TCE girili: %d/%d hava boşluğunda (değerler: %s)." % (
                 info["n_air_tce"], info["n_air"], ", ".join("%g" % x for x in info["tce_values"]))
@@ -1984,9 +1953,6 @@ class App:
             cfg[key] = lbl_index.get(self.v[lbl_key].get(), 0)
         m = re.search(r"\d+", self.v["config_lbl"].get())
         cfg["config"] = int(m.group()) if m else 1
-        if self.mode == "ca":
-            # analysis of a finished clear aperture file: its TCE, compensator and fixed diameters are used
-            cfg.update(mode="ca", tce_mode="existing", comp_mode="existing", keep_diameter_ops=False)
         return cfg
 
     def validate(self, cfg):
@@ -2035,13 +2001,12 @@ class App:
         if err:
             messagebox.showerror("Giriş hatası", err)
             return
-        save_settings(cfg, self.settings_file)
+        save_settings(cfg)
         self.set_busy(True, "Atermalizasyon çalışıyor...")
         self.log("")
         self.log("#" * 70)
         log = lambda msg: self.ui.put(("log", msg))
-        job_class = self.job_class
-        self.worker.submit(lambda zos: job_class(zos, cfg, log).run(), "run")
+        self.worker.submit(lambda zos: AthermalJob(zos, cfg, log).run(), "run")
 
     def poll(self):
         try:
@@ -2064,18 +2029,17 @@ class App:
                     self.update_states()
                 elif tag == "run":
                     n_w = len(result["warnings"])
-                    files = [result.get(k) for k in ("ath_path", "ca_path", "report_path")]
-                    messagebox.showinfo("Bitti", "%s tamamlandı.%s\n\nKlasör:\n%s\n\n%s" % (
-                        "Analiz" if self.mode == "ca" else "Atermalizasyon",
+                    messagebox.showinfo("Bitti", "Atermalizasyon tamamlandı.%s\n\nKlasör:\n%s\n\n%s\n%s\n%s" % (
                         ("\n%d uyarı var (raporda)." % n_w) if n_w else "", result["out_dir"],
-                        "\n".join(os.path.basename(x) for x in files if x)))
+                        os.path.basename(result["ath_path"]), os.path.basename(result["ca_path"]),
+                        os.path.basename(result["report_path"])))
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
 
     def on_close(self):
         try:
-            save_settings(self.collect(), self.settings_file)
+            save_settings(self.collect())
         except Exception:
             pass
         if self.busy and not messagebox.askyesno("Çıkış", "İşlem sürüyor. Yine de kapatılsın mı?"):
@@ -2088,10 +2052,10 @@ class App:
         self.root.mainloop()
 
 
-def load_settings(path=None):
+def load_settings():
     s = dict(DEFAULTS)
     try:
-        with open(path or SETTINGS_FILE, "r", encoding="utf-8") as f:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
         for k in s:
             if k in saved:
@@ -2101,9 +2065,9 @@ def load_settings(path=None):
     return s
 
 
-def save_settings(cfg, path=None):
+def save_settings(cfg):
     try:
-        with open(path or SETTINGS_FILE, "w", encoding="utf-8") as f:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump({k: cfg.get(k, v) for k, v in DEFAULTS.items()}, f, ensure_ascii=False, indent=1)
     except Exception:
         pass
