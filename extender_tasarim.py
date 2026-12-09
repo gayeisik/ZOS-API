@@ -729,7 +729,7 @@ def main():
         print(">> 'Waiting for connection' yazisini gordukten SONRA Enter'a bas.")
         input(">> [Enter]")
 
-    from zos_baglanti import ZOSBaglanti
+    from zos_common import ZOSBaglanti
     z = ZOSBaglanti(mod=AYAR["baglanti_modu"])
     print("Baglandi: OpticStudio %s" % z.uygulama.ZOSMajorVersion)
 

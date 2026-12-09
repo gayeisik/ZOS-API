@@ -26,9 +26,8 @@ Gerekenler: Windows, OpticStudio, Python 3 + pythonnet  (pip install pythonnet)
 import os
 import sys
 import time
-import winreg
 
-import clr
+import zos_common as zc
 
 # =============================================================================
 # AYARLAR
@@ -102,34 +101,10 @@ def parse_list(spec, n_max, exclude=None):
 
 
 def connect():
-    """MODE'a gore standalone ya da Interactive Extension baglantisi kurar."""
-    key = winreg.OpenKey(winreg.ConnectRegistry(None, winreg.HKEY_CURRENT_USER),
-                         r"Software\Zemax", 0, winreg.KEY_READ)
-    zemax_root = winreg.QueryValueEx(key, "ZemaxRoot")[0]
-    winreg.CloseKey(key)
-
-    clr.AddReference(os.path.join(zemax_root, r"ZOS-API\Libraries\ZOSAPI_NetHelper.dll"))
-    import ZOSAPI_NetHelper
-    if not ZOSAPI_NetHelper.ZOSAPI_Initializer.Initialize():
-        raise RuntimeError("ZOS-API baslatilamadi (ZOSAPI_Initializer).")
-    zos_dir = ZOSAPI_NetHelper.ZOSAPI_Initializer.GetZemaxDirectory()
-    clr.AddReference(os.path.join(zos_dir, "ZOSAPI.dll"))
-    clr.AddReference(os.path.join(zos_dir, "ZOSAPI_Interfaces.dll"))
-    import ZOSAPI
-
-    conn = ZOSAPI.ZOSAPI_Connection()
-    if MODE == "standalone":
-        app = conn.CreateNewApplication()
-        if app is None:
-            raise RuntimeError("Standalone OpticStudio baslatilamadi.")
-    else:
-        app = conn.ConnectAsExtension(0)
-        if app is None:
-            raise RuntimeError("Baglanilamadi. OpticStudio'da Programming > "
-                               "Interactive Extension'a tikladin mi?")
-    if not app.IsValidLicenseForAPI:
-        raise RuntimeError("Lisans ZOS-API icin gecerli degil.")
-    return ZOSAPI, conn, app, app.PrimarySystem
+    """MODE'a gore standalone ya da Interactive Extension baglantisi kurar
+    (ortak baglanti: zos_common.baglan)."""
+    app = zc.baglan(MODE, deneme_sayisi=3 if MODE != "standalone" else 1)
+    return zc.ZOSAPI, None, app, app.PrimarySystem
 
 
 def thermal_solve_type(ZOSAPI):
@@ -184,8 +159,7 @@ def main():
     try:
         run(ZOSAPI, app, TheSystem)
     finally:
-        if MODE == "standalone":
-            app.CloseApplication()
+        zc.kapat(app)
 
 
 def run(ZOSAPI, app, TheSystem):
@@ -198,33 +172,8 @@ def run(ZOSAPI, app, TheSystem):
 
     # Her degisiklikte sistemi/pencereleri yeniden hesaplamayi kapat
     # (yavasligin ana sebebi bu).
-    old_update = None
-    try:
-        old_update = TheSystem.UpdateMode
-        TheSystem.UpdateMode = ZOSAPI.LensUpdateMode.None_ if hasattr(
-            ZOSAPI.LensUpdateMode, "None_") else getattr(ZOSAPI.LensUpdateMode, "None")
-    except Exception:
-        pass
-    old_show = None
-    if MODE != "standalone":
-        try:
-            old_show = app.ShowChangesInUI
-            app.ShowChangesInUI = False
-        except Exception:
-            pass
-    try:
+    with zc.hizli_mod(TheSystem, app):
         apply(ZOSAPI, TheSystem)
-    finally:
-        if old_update is not None:
-            try:
-                TheSystem.UpdateMode = old_update
-            except Exception:
-                pass
-        if old_show is not None:
-            try:
-                app.ShowChangesInUI = old_show
-            except Exception:
-                pass
 
     if not DRY_RUN:
         TheSystem.MCE.SetCurrentConfiguration(SOURCE_CONFIG)

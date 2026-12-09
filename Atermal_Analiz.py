@@ -151,48 +151,23 @@ SAMPLE_SIZES = [32, 64, 128, 256]
 # ZOS-API connection (standalone)
 # =============================================================================
 class ZosConnection:
-    """Standalone OpticStudio instance (same as the official Python boilerplate)."""
+    """Standalone OpticStudio instance (shared connection: zos_common.baglan)."""
 
     def __init__(self):
         global ZOSAPI, System
-        import clr  # pythonnet
-        import winreg
-
-        key = winreg.OpenKey(winreg.ConnectRegistry(None, winreg.HKEY_CURRENT_USER),
-                             r"Software\Zemax", 0, winreg.KEY_READ)
-        zemax_root = winreg.QueryValueEx(key, "ZemaxRoot")[0]
-        winreg.CloseKey(key)
-
-        clr.AddReference(os.path.join(os.sep, zemax_root, r"ZOS-API\Libraries\ZOSAPI_NetHelper.dll"))
-        import ZOSAPI_NetHelper
-
-        if not ZOSAPI_NetHelper.ZOSAPI_Initializer.Initialize():
-            raise RuntimeError("ZOS-API başlatılamadı (OpticStudio kurulumu bulunamadı).")
-        zemax_dir = ZOSAPI_NetHelper.ZOSAPI_Initializer.GetZemaxDirectory()
-
-        clr.AddReference(os.path.join(os.sep, zemax_dir, "ZOSAPI.dll"))
-        clr.AddReference(os.path.join(os.sep, zemax_dir, "ZOSAPI_Interfaces.dll"))
+        import zos_common as zc
+        self.zc = zc
+        self.app = zc.baglan("standalone")
         import System as _System
-        import ZOSAPI as _ZOSAPI
-        ZOSAPI = _ZOSAPI
+        ZOSAPI = zc.ZOSAPI
         System = _System
-
-        self.connection = ZOSAPI.ZOSAPI_Connection()
-        self.app = self.connection.CreateNewApplication()
-        if self.app is None:
-            raise RuntimeError("OpticStudio uygulaması başlatılamadı.")
-        if not self.app.IsValidLicenseForAPI:
-            raise RuntimeError("Lisans ZOS-API kullanımına izin vermiyor.")
         self.system = self.app.PrimarySystem
         if self.system is None:
             raise RuntimeError("Primary system alınamadı.")
 
     def close(self):
         if self.app is not None:
-            try:
-                self.app.CloseApplication()
-            except Exception:
-                pass
+            self.zc.kapat(self.app)
             self.app = None
 
 
@@ -755,6 +730,12 @@ class AthermalJob:
         thermal_st = solve_type("ThermalPickup", "Thermal")
         counts = {}
         self.comp_row = None
+        with fast_edits(self.zos):
+            self.write_mce_rows(mce, specs, all_temps, pres, ncfg, MCOT, thermal_st, counts)
+        self.after_mce(mce, specs, all_temps, ncfg, comp, counts)
+
+    def write_mce_rows(self, mce, specs, all_temps, pres, ncfg, MCOT, thermal_st, counts):
+        """Writes every MCE row and cell (many cells: run with system updates off)."""
         for k, spec in enumerate(specs, start=1):
             row = mce.GetOperandAt(1) if k == 1 else mce.AddOperand()
             if not hasattr(MCOT, spec["type"]):
@@ -796,6 +777,7 @@ class AthermalJob:
                 self.comp_row = k
             counts[spec["type"]] = counts.get(spec["type"], 0) + 1
 
+    def after_mce(self, mce, specs, all_temps, ncfg, comp, counts):
         if self.comp_row is None:
             raise RuntimeError("Kompanzatörün THIC operandı oluşturulamadı.")
         comp_cells = [cell_solve_name(mce.GetOperandAt(self.comp_row).GetOperandCell(c)) for c in range(1, ncfg + 1)]
@@ -1110,6 +1092,25 @@ class AthermalJob:
         self.res["ca_margin_text"] = ("+%.4f mm" % margin) if mtype == "mm" else ("+%%%.2f" % margin)
         self.log("%d yüzeyin yarı çapı fixed yapıldı (pay %s, yarı çapa eklendi); %d yüzeye dokunulmadı." %
                  (len(rows), self.res["ca_margin_text"], len(skipped)))
+
+
+class fast_edits:
+    """zos_common.hizli_mod (system updates off while writing many cells) when the
+    shared module is in use; does nothing otherwise (e.g. in tests)."""
+
+    def __init__(self, zos):
+        zc = getattr(zos, "zc", None)
+        self.ctx = zc.hizli_mod(zos.system, zos.app) if zc is not None else None
+
+    def __enter__(self):
+        if self.ctx is not None:
+            self.ctx.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        if self.ctx is not None:
+            return self.ctx.__exit__(*exc)
+        return False
 
 
 def set_fixed(cell, value, dtype="Double"):

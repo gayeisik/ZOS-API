@@ -1,8 +1,8 @@
 # ZOS-API Python scriptleri
 
 Bu branch'te yalnızca Python kodları var. MATLAB kodları `matlab` branch'inde.
-Tüm dosyalar aynı klasörde durmalı: scriptler ortak modülleri (`zos_common.py`,
-`zos_baglanti.py`) bu klasörden içe aktarır.
+Tüm dosyalar aynı klasörde durmalı: scriptlerin hepsi ortak modül
+`zos_common.py`'yi bu klasörden içe aktarır ve OpticStudio'ya onunla bağlanır.
 
 ## MATLAB kodlarının Python karşılıkları
 
@@ -25,7 +25,7 @@ rapor, .mat) yazar.
 | `Afokal_Tolerans_Analizi_v2.py` | `Afokal_Tolerans_Analizi_v2.m` | Evet |
 | `Hizalama_Tolerans_Analizi.py` | `Hizalama_Tolerans_Analizi.m` | Evet |
 
-`zos_common.py` bu scriptlerin ortak yardımcı modülüdür (ZOS-API bağlantısı,
+`zos_common.py` bütün scriptlerin ortak yardımcı modülüdür (ZOS-API bağlantısı,
 klasör/giriş/liste pencereleri, ilerleme çubuğu, yield hesabı, Excel yazma, A4
 PDF rapor sayfaları).
 
@@ -38,8 +38,17 @@ PDF rapor sayfaları).
 | `Boresight_Focus_Analysis_2Config.py` | İki konfigürasyonlu MC dosyalarında sonsuz → yakın odak boresight kaymasını (piksel) hesaplar. MATLAB'deki `Boresight_Focus_Analysis.m`'in iki configli karşılığı. | Standalone |
 | `extender_tasarim.py` | 15–300 mm MWIR zoom objektifin önüne 2x afokal extender'ı speclerden kurar ve optimize eder (Aşama 1). Ayarlar dosyanın başındaki `AYAR` sözlüğünde. | Interactive Extension |
 
-`zos_baglanti.py`: `extender_tasarim.py`'nin kullandığı ortak ZOS-API bağlantısı
-(Interactive Extension / Standalone).
+## Ortak ZOS-API bağlantısı (`zos_common.py`)
+
+| Ne | Kullanım |
+|---|---|
+| `zc.baglan(mod)` | `'standalone'`: OpticStudio'yu arka planda açar. `'extension'`: açık OpticStudio'ya bağlanır (`deneme_sayisi` ile yeniden dener). .NET kütüphaneleri bir kez yüklenir. |
+| `zc.kapat(app)` | Standalone OpticStudio'yu kapatır; extension modunda sizin açık OpticStudio'nuza dokunmaz. |
+| `zc.ZOSBaglanti(mod)` | Bağlantıyı tek nesnede tutar (`.ZOSAPI`, `.uygulama`, `.sistem`, `.kapat()`). |
+| `zc.hizli_mod(TheSystem, app)` | `with` bloğu içinde OpticStudio'nun her değişiklikten sonra sistemi ve pencereleri yeniden hesaplamasını kapatır, blok bitince açar ve sistemi bir kez günceller. Editörlere (LDE/MCE/MFE) çok sayıda değer yazarken kullanılır; blok içinde analiz sonucu okunmamalı. |
+
+Hız için: mümkünse `standalone` mod kullanın (arayüzle haberleşme yok).
+Extension modunda `hizli_mod` arayüz güncellemelerini de kapatır.
 
 ## Kurulum
 

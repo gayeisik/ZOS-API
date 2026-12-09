@@ -1,6 +1,7 @@
 """ORTAK YARDIMCI FONKSIYONLAR (ZOS-API, Python)
 
-Bu klasordeki Python scriptlerinin hepsi bu modulu kullanir. MATLAB
+Bu klasordeki Python scriptlerinin hepsi bu modulu kullanir (ZOS-API
+baglantisi dahil: tum scriptler OpticStudio'ya zc.baglan() ile baglanir). MATLAB
 surumlerinde her dosyanin sonunda tekrar eden yardimci fonksiyonlar
 (InitConnection / baglan, uigetdir, inputdlg, listdlg, waitbar, A4 PDF rapor
 sayfalari, yield hesabi, ...) burada bir kez yazilmistir.
@@ -23,21 +24,19 @@ import numpy as np
 # ZOS-API namespace'i baglan() cagrildiktan sonra dolar: zc.ZOSAPI.Editors...
 ZOSAPI = None
 _baglanti = None   # .NET baglanti nesnesi canli kalsin diye saklanir
+_mod = None        # 'standalone' ya da 'extension'
 
 
 # =============================================================================
 # ZOS-API BAGLANTISI
 # =============================================================================
-def baglan(mod='standalone', kurulum_yolu=None):
-    """OpticStudio'ya baglanir ve TheApplication nesnesini dondurur.
-
-    mod = 'standalone': OpticStudio'yu arka planda kendisi acar.
-    mod = 'extension' : acik OpticStudio'ya baglanir (once OpticStudio'da
-                        Programming > Interactive Extension'a basilmali).
-    kurulum_yolu      : birden fazla surum kuruluysa ornek
-                        r'C:\\Program Files\\Ansys Zemax OpticStudio 2025 R2.04'
-    """
-    global ZOSAPI, _baglanti
+# Bu klasordeki TUM Python scriptleri OpticStudio'ya buradan baglanir.
+# .NET kutuphaneleri bir kez yuklenir; ayni Python oturumunda baglan() tekrar
+# cagrilirsa yeniden yuklenmez.
+def _zosapi_yukle(kurulum_yolu=None):
+    global ZOSAPI
+    if ZOSAPI is not None:
+        return ZOSAPI
     import clr      # pythonnet
     import winreg
 
@@ -64,18 +63,48 @@ def baglan(mod='standalone', kurulum_yolu=None):
     clr.AddReference(os.path.join(zemax_dir, 'ZOSAPI_Interfaces.dll'))
     import ZOSAPI as _ZOSAPI  # noqa: E402
     ZOSAPI = _ZOSAPI
+    return ZOSAPI
+
+
+def baglan(mod='standalone', kurulum_yolu=None, deneme_sayisi=1, zaman_asimi=20):
+    """OpticStudio'ya baglanir ve TheApplication nesnesini dondurur.
+
+    mod = 'standalone': OpticStudio'yu arka planda kendisi acar (arayuz yok,
+                        genellikle en hizlisi).
+    mod = 'extension' : acik OpticStudio'ya baglanir (once OpticStudio'da
+                        Programming > Interactive Extension'a basilmali).
+    kurulum_yolu      : birden fazla surum kuruluysa ornek
+                        r'C:\\Program Files\\Ansys Zemax OpticStudio 2025 R2.04'
+    deneme_sayisi     : extension modunda baglanti kurulamazsa kac kez
+                        denensin (her denemeden once Enter beklenir).
+    zaman_asimi       : baglanti zaman asimi (s).
+    """
+    global _baglanti, _mod
+    _zosapi_yukle(kurulum_yolu)
 
     # 'Unable to load one or more of the requested types' hatasi genellikle
     # 32/64 bit uyumsuzlugundan kaynaklanir (Python ve OpticStudio ayni olmali).
-    _baglanti = ZOSAPI.ZOSAPI_Connection()
-    try:
-        _baglanti.ConnectionTimeoutSeconds = 20
-    except Exception:
-        pass
-    if mod == 'extension':
-        app = _baglanti.ConnectAsExtension(0)
-    else:
-        app = _baglanti.CreateNewApplication()
+    app = None
+    for deneme in range(1, max(1, deneme_sayisi) + 1):
+        _baglanti = ZOSAPI.ZOSAPI_Connection()
+        try:
+            _baglanti.ConnectionTimeoutSeconds = zaman_asimi
+        except Exception:
+            pass
+        if mod == 'extension':
+            app = _baglanti.ConnectAsExtension(0)
+            # Extension modunda IsValidLicenseForAPI = False, OpticStudio'nun o an
+            # baglanti beklemedigi anlamina gelir (lisans sorunu degil).
+            if app is not None and app.IsValidLicenseForAPI:
+                break
+            if deneme < deneme_sayisi:
+                print('\n!! Extension baglantisi kurulamadi (deneme %d/%d).' % (deneme, deneme_sayisi))
+                print("   OpticStudio'da Programming > Interactive Extension'a bas ve pencerede")
+                print("   'Waiting for connection' yazisini gor.")
+                input("   Sonra Enter'a bas...")
+        else:
+            app = _baglanti.CreateNewApplication()
+            break
 
     if app is None:
         raise RuntimeError('OpticStudio\'ya baglanilamadi (An unknown connection error occurred).')
@@ -99,15 +128,88 @@ def baglan(mod='standalone', kurulum_yolu=None):
             '    acilabilecek OpticStudio sayisini sinirliyor olabilir), sonra tekrar dene.\n'
             '  - Ya da OpticStudio\'yu ac, Programming > Interactive Extension\'a bas ve\n'
             '    zc.baglan(\'extension\') ile acik OpticStudio\'ya baglan.' % durum)
+    _mod = mod
     return app
 
 
 def kapat(app):
-    """CleanupConnection: baglantiyi kapatir."""
+    """CleanupConnection: standalone OpticStudio'yu kapatir. Extension modunda
+    kullanicinin acik OpticStudio'su kapatilmaz, yalnizca baglanti birakilir."""
+    if app is None:
+        return
+    if _mod == 'extension':
+        return
     try:
         app.CloseApplication()
     except Exception:
         pass
+
+
+class ZOSBaglanti:
+    """baglan() sonucunu tek nesnede tutar: .ZOSAPI, .uygulama, .sistem, .kapat().
+    (Eski zos_baglanti.py'nin yerine; extender_tasarim.py kullanir.)"""
+
+    def __init__(self, mod='extension', kurulum_yolu=None, deneme_sayisi=3, zaman_asimi=60):
+        self.mod = mod
+        self.uygulama = baglan(mod, kurulum_yolu, deneme_sayisi, zaman_asimi)
+        self.ZOSAPI = ZOSAPI
+        self.sistem = self.uygulama.PrimarySystem
+
+    def kapat(self):
+        kapat(self.uygulama)
+        self.uygulama = None
+
+
+class hizli_mod:
+    """Toplu duzenlemelerde OpticStudio'nun her degisiklikten sonra sistemi ve
+    pencereleri yeniden hesaplamasini kapatir; blok bitince eski haline dondurur.
+
+        with zc.hizli_mod(TheSystem, TheApplication):
+            ... cok sayida hucre yazma ...
+
+    Yalnizca editorlere (LDE/MCE/MFE) cok sayida deger yazarken kullanin.
+    Blok icinde analiz/merit function sonucu okumayin: sistem guncel olmayabilir.
+    Blok bitince sistem bir kez guncellenir (UpdateStatus).
+    """
+
+    def __init__(self, TheSystem, TheApplication=None):
+        self.s = TheSystem
+        self.app = TheApplication
+        self.eski_update = None
+        self.eski_ui = None
+
+    def __enter__(self):
+        try:
+            lum = ZOSAPI.LensUpdateMode
+            yok = getattr(lum, 'None_', None) or getattr(lum, 'None')
+            self.eski_update = self.s.UpdateMode
+            self.s.UpdateMode = yok
+        except Exception:
+            self.eski_update = None
+        if self.app is not None and _mod == 'extension':
+            try:
+                self.eski_ui = self.app.ShowChangesInUI
+                self.app.ShowChangesInUI = False
+            except Exception:
+                self.eski_ui = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.eski_update is not None:
+            try:
+                self.s.UpdateMode = self.eski_update
+            except Exception:
+                pass
+        if self.eski_ui is not None:
+            try:
+                self.app.ShowChangesInUI = self.eski_ui
+            except Exception:
+                pass
+        try:
+            self.s.UpdateStatus()
+        except Exception:
+            pass
+        return False
 
 
 # =============================================================================

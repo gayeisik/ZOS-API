@@ -69,6 +69,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 
+import zos_common as zc
+
 # ===================== KULLANICI AYARLARI =====================
 FILE_PREFIX = "MC_T"            # yalnızca bu önekle başlayan dosyalar kullanılır
 PIXEL_PITCH_UM = 15.0           # dedektör piksel boyutu (um)
@@ -93,42 +95,17 @@ CB_PARAM_NAMES = {1: "Decenter X", 2: "Decenter Y", 3: "Tilt X", 4: "Tilt Y", 5:
 
 # ---------------------------------------------------------------- bağlantı
 class PythonStandaloneApplication:
-    """Resmi Zemax Python standalone örneğindeki bağlantı."""
+    """Standalone OpticStudio (ortak bağlantı: zos_common.baglan)."""
 
     def __init__(self, path=None):
-        import clr
-        import winreg
-
         global ZOSAPI
-        key = winreg.OpenKey(winreg.ConnectRegistry(None, winreg.HKEY_CURRENT_USER),
-                             r"Software\Zemax", 0, winreg.KEY_READ)
-        zemax_data = winreg.QueryValueEx(key, "ZemaxRoot")
-        winreg.CloseKey(key)
-        net_helper = os.path.join(os.sep, zemax_data[0], r"ZOS-API\Libraries\ZOSAPI_NetHelper.dll")
-        clr.AddReference(net_helper)
-        import ZOSAPI_NetHelper
-
-        ok = (ZOSAPI_NetHelper.ZOSAPI_Initializer.Initialize() if path is None
-              else ZOSAPI_NetHelper.ZOSAPI_Initializer.Initialize(path))
-        if not ok:
-            raise RuntimeError("OpticStudio bulunamadı.")
-        zdir = ZOSAPI_NetHelper.ZOSAPI_Initializer.GetZemaxDirectory()
-        clr.AddReference(os.path.join(os.sep, zdir, "ZOSAPI.dll"))
-        clr.AddReference(os.path.join(os.sep, zdir, "ZOSAPI_Interfaces.dll"))
-        import ZOSAPI as _z
-
-        ZOSAPI = _z
-        self.connection = ZOSAPI.ZOSAPI_Connection()
-        self.app = self.connection.CreateNewApplication()
-        if self.app is None:
-            raise RuntimeError("ZOS-API bağlantısı kurulamadı.")
-        if not self.app.IsValidLicenseForAPI:
-            raise RuntimeError("Lisans ZOS-API için geçerli değil.")
+        self.app = zc.baglan("standalone", kurulum_yolu=path)
+        ZOSAPI = zc.ZOSAPI
         self.system = self.app.PrimarySystem
 
     def close(self):
         if self.app is not None:
-            self.app.CloseApplication()
+            zc.kapat(self.app)
             self.app = None
 
 
