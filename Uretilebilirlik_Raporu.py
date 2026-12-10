@@ -19,11 +19,16 @@ NASIL ÇALIŞIR
      değiştirilmez, kaydedilmez).
   2. Lensler LDE'den bulunur: malzemesi olan (MIRROR olmayan) her yüzey i
      bir lensin ön yüzeyi, i+1 arka yüzeyidir (Zemax'ta ISO çiziminde ilk
-     yüzeyi seçip "singlet" demekle aynı). İstenirse lensFirstSurfaces ile
-     ön yüzeyler elle verilir.
+     yüzeyi seçip "singlet" demekle aynı). Lens numaraları dosyadaki
+     sıradır.
   3. Asferik yüzeyler: yüzey tipi Even/Odd/Extended Asphere, Binary 2 vb.
-     ya da konik sabiti sıfırdan farklı Standard yüzey. İstenirse
-     asphereSurfaces ile elle verilir.
+     ya da konik sabiti sıfırdan farklı Standard yüzey.
+  SEÇİM: secimPenceresi = True ise iki pencere açılır: önce rapora girecek
+     lensler (hepsi seçili gelir), sonra seçilen lenslerin yüzeylerinden
+     sag tablosu / curvature istenenler (asferik / Binary 2 olanlar seçili
+     gelir; küresel bir yüzey de eklenebilir). Pencere yerine
+     lensFirstSurfaces (lenslerin ön yüzeyleri) ve asphereSurfaces ile
+     liste elle de verilebilir.
   4. ISO çizimi: ZOS-API analiz pencerelerinin grafiğini resim olarak
      vermez (OpticStudio arka planda, penceresiz çalışır), bu yüzden çizim
      ekran görüntüsü değildir; aynı ölçülerle yeniden çizilir. Yüzey profili
@@ -44,7 +49,7 @@ NASIL ÇALIŞIR
      yazılır. Zemax verisi alınamazsa SAGY hesabı çizilir ve belirtilir.
 
 AYARLAR (User settings)
-  lensFirstSurfaces, asphereSurfaces, nSagSteps, sagStepResolution,
+  secimPenceresi, lensFirstSurfaces, asphereSurfaces, nSagSteps, sagStepResolution,
   nProfilePoints, useDecimalComma, reportTitle
 
 ÇIKTILAR (dosyanın klasöründe "URETILEBILIRLIK RAPORU" klasörüne)
@@ -69,6 +74,8 @@ sagStepResolution = 0.1     # adım bu değerin katına yukarı yuvarlanır (mm)
 nProfilePoints    = 200     # çizim ve curvature hesabında 0..SD arası nokta sayısı
 useDecimalComma   = True    # rapordaki sayılarda ondalık ayırıcı virgül
 reportTitle       = ''      # '' = dosya adı; ör. 'F5.5 TERMAL KAMERA'
+secimPenceresi    = True    # True: lensler ve yüzeyler çalışırken pencereden seçilir
+                            #       (yukarıdaki iki liste verilmişse pencere açılmaz)
 mod               = 'standalone'   # 'standalone' ya da 'extension'
 
 
@@ -110,6 +117,56 @@ def dosya_sec():
     return yol or None
 
 
+def coklu_secim(secenekler, mesaj, secili):
+    """Listeden çoklu seçim (secili: başta seçili indeksler). Seçilen indeksler
+    (0'dan) döner; iptal edilirse program durur."""
+    try:
+        import tkinter as tk
+        kok = tk.Tk()
+    except Exception:
+        tk = None
+    if tk is None:
+        print(mesaj)
+        for i, s in enumerate(secenekler):
+            print('  %d) %s%s' % (i + 1, s, '  *' if i in secili else ''))
+        c = input('Numaralar, virgülle (bos = * olanlar): ').strip()
+        if not c:
+            return list(secili)
+        return [int(t) - 1 for t in c.replace(' ', '').split(',') if t.isdigit() and 1 <= int(t) <= len(secenekler)]
+
+    sonuc = {'deger': None}
+    kok.title(mesaj)
+    try:
+        kok.attributes('-topmost', True)
+    except Exception:
+        pass
+    tk.Label(kok, text=mesaj + '  (tıklayarak seçin / seçimi kaldırın)', anchor='w').pack(fill='x', padx=10, pady=(8, 0))
+    lb = tk.Listbox(kok, width=80, height=min(25, max(5, len(secenekler))), selectmode='multiple',
+                    exportselection=False, font=('Courier New', 10))
+    for s in secenekler:
+        lb.insert('end', s)
+    for i in secili:
+        lb.selection_set(i)
+    lb.pack(padx=10, pady=5, fill='both', expand=True)
+
+    def tamam(_=None):
+        sonuc['deger'] = list(lb.curselection())
+        kok.destroy()
+
+    cerceve = tk.Frame(kok)
+    cerceve.pack(pady=8)
+    tk.Button(cerceve, text='Tümü', width=10, command=lambda: lb.selection_set(0, 'end')).pack(side='left', padx=5)
+    tk.Button(cerceve, text='Hiçbiri', width=10, command=lambda: lb.selection_clear(0, 'end')).pack(side='left', padx=5)
+    tk.Button(cerceve, text='Tamam', width=10, command=tamam).pack(side='left', padx=5)
+    tk.Button(cerceve, text='İptal', width=10, command=kok.destroy).pack(side='left', padx=5)
+    kok.bind('<Return>', tamam)
+    kok.bind('<Escape>', lambda _=None: kok.destroy())
+    kok.mainloop()
+    if sonuc['deger'] is None:
+        zc.hata_cik('Seçim iptal edildi.')
+    return sonuc['deger']
+
+
 def verileri_oku(TheSystem, baseName, outFolder):
     """LDE'den lensleri ve asferik yüzeyleri bulur, SAGY profillerini, sag
     tablolarını ve curvature eğrilerini okur. Sonuç yalnızca Python verisidir
@@ -126,22 +183,40 @@ def verileri_oku(TheSystem, baseName, outFolder):
     nSurf = len(surfs)
 
     # Lensler: ön yüzey i (malzemesi var), arka yüzey i+1
-    onler = lensFirstSurfaces
-    if not onler:
-        onler = [s['no'] for s in surfs[1:nSurf - 1]
-                 if s['isGlass'] and s['thickness'] > 0 and not s['isCoordBreak']]
-    onler = [int(i) for i in onler]
-    if not onler:
+    tumOnler = [s['no'] for s in surfs[1:nSurf - 1]
+                if s['isGlass'] and s['thickness'] > 0 and not s['isCoordBreak']]
+    if not tumOnler and not lensFirstSurfaces:
         zc.hata_cik('No lens found in the file (no surface with a material).')
+    lensNo = {f: i for i, f in enumerate(tumOnler, start=1)}   # dosyadaki sırayla lens numarası
+
+    if lensFirstSurfaces:
+        onler = [int(i) for i in lensFirstSurfaces]
+    elif secimPenceresi:
+        etiketler = ['Lens %d:  S%d / S%d   %-10s  R %s / %s%s' % (
+            lensNo[f], f, f + 1, surfs[f]['material'], fmt_r(surfs[f]['radius']), fmt_r(surfs[f + 1]['radius']),
+            ''.join('   [asferik S%d]' % n for n in (f, f + 1) if surfs[n]['isAsphere'])) for f in tumOnler]
+        sec = coklu_secim(etiketler, 'Rapora girecek lensleri seçin', list(range(len(tumOnler))))
+        onler = [tumOnler[i] for i in sec]
+    else:
+        onler = tumOnler
+    if not onler:
+        zc.hata_cik('No lens selected.')
     for f in onler:
         if f + 1 > nSurf - 1:
             zc.hata_cik('Lens front surface %d has no back surface.' % f)
 
     lensSurfNos = sorted(set(onler) | {f + 1 for f in onler})
-    asph = asphereSurfaces
-    if not asph:
+    if asphereSurfaces:
+        asph = [int(i) for i in asphereSurfaces]
+    elif secimPenceresi and not lensFirstSurfaces:
+        etiketler = ['S%d   %-16s  R %s%s' % (n, surfs[n]['typeName'], fmt_r(surfs[n]['radius']),
+                                             '   (asferik / Binary 2)' if surfs[n]['isAsphere'] else '')
+                     for n in lensSurfNos]
+        varsayilan = [i for i, n in enumerate(lensSurfNos) if surfs[n]['isAsphere']]
+        sec = coklu_secim(etiketler, 'Sag tablosu ve curvature istenen yüzeyleri seçin', varsayilan)
+        asph = [lensSurfNos[i] for i in sec]
+    else:
         asph = [n for n in lensSurfNos if surfs[n]['isAsphere']]
-    asph = [int(i) for i in asph]
 
     print('Lenses (front surfaces): %s' % onler)
     print('Aspheric / Binary 2 surfaces: %s' % asph)
@@ -157,6 +232,7 @@ def verileri_oku(TheSystem, baseName, outFolder):
 
     lenses = []
     for k, f in enumerate(onler, start=1):
+        k = lensNo.get(f, k)
         sF, sB = surfs[f], surfs[f + 1]
         pF, pB = profiller[f], profiller[f + 1]
         L = {'no': k, 'front': sF, 'back': sB, 'material': sF['material'], 'ct': sF['thickness'],
