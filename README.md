@@ -40,6 +40,7 @@ PDF rapor sayfaları).
 | `extender_tasarim.py` | 15–300 mm MWIR zoom objektifin önüne 2x afokal extender'ı speclerden kurar ve optimize eder (Aşama 1). Ayarlar dosyanın başındaki `AYAR` sözlüğünde. | Interactive Extension |
 | `Uretilebilirlik_Raporu.py` | Üretilebilirlik için A4 PDF rapor: her lensin ISO tarzı çizimi (çaplar, CT, ET, sag) ve yüzey verileri; asferik / Binary 2 yüzeylerin Zemax Sag Table çıktısı ve tangential / sagittal Curvature Cross Section grafikleri. DOE zone tablosu dahil değildir. MATLAB karşılığı `Uretilebilirlik_Raporu.m`. | Standalone |
 | `Ekran_Goruntusu_Deneme.py` | Deneme: açık OpticStudio'da bir yüzey için Curvature Cross Section, Sag Table ve ISO Element Drawing pencerelerini açar, ekran görüntülerini PNG olarak ve gözlemleri `deneme_log.txt`'ye kaydeder (`Uretilebilirlik_Raporu.py`'ye ekran görüntüsü modu eklemeden önce). Yalnızca Windows. | Interactive Extension |
+| `Zemax_Disa_Aktarma_Deneme.py` | Deneme 2: ISO Element Drawing'i singlet olarak `ExportISODrawingImage` / `ExportISOXML` ile, Curvature'ı `ToFile` ile dosyaya kaydetmeyi dener; Sag Table'ın yüzey ve adım ayarı için ModifySettings anahtar kelimelerini arar ve doğrular. | Interactive Extension |
 
 ## Ortak ZOS-API bağlantısı (`zos_common.py`)
 
