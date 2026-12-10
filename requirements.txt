@@ -1,0 +1,5 @@
+pythonnet>=3.0     # ZOS-API (.NET) bağlantısı, yalnızca Windows
+numpy
+matplotlib
+openai>=1.0        # OpenAI uyumlu şirket içi model sunucusu için istemci
+pyyaml

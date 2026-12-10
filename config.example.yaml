@@ -1,0 +1,32 @@
+# Bu dosyayı config.yaml olarak kopyalayıp düzenleyin.
+# API anahtarını buraya YAZMAYIN; ortam değişkeninde tutun (api_key_env).
+
+llm:
+  # Şirket içi model sunucusunun OpenAI uyumlu adresi (genelde .../v1 ile biter)
+  base_url: "http://model-sunucusu.sirket.local:8000/v1"
+  # Sunucudaki model adı: curl <base_url>/models çıktısındaki "id" ile birebir aynı
+  model: "yeni-model-adi"
+  api_key_env: "LLM_API_KEY"   # anahtar gerekmiyorsa boş kalabilir
+  # native: model fonksiyon çağırmayı destekliyorsa | text: desteklemiyorsa
+  tool_mode: "native"
+  temperature: 0.2
+  timeout_s: 300
+
+zemax:
+  # standalone: arka planda görünmez OpticStudio açar
+  # extension : açık OpticStudio'ya bağlanır (Programming > Interactive Extension)
+  mode: "standalone"
+  # Birden fazla sürüm kuruluysa, ör. "C:\\Program Files\\Ansys Zemax OpticStudio 2025 R2.04"
+  install_dir: null
+  cores: 8
+  mock_target_efl: 50        # yalnızca --mock testinde kullanılır
+
+analysis:
+  pixel_pitch_um: 15         # Nyquist = 1000 / (2 x piksel) cyc/mm
+  # En kötü field/yön için minimum MTF hedefleri (nyq/4, nyq/2, nyq)
+  mtf_targets:
+    "nyq/2": 0.30
+    "nyq": 0.15
+
+max_steps: 40
+output_dir: "ajan_ciktilari"
