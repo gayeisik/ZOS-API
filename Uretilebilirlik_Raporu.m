@@ -581,6 +581,15 @@ try
             end
         catch
         end
+        % One series with the columns 'Y-Coordinate' and 'Curvature'
+        % (OpticStudio 2025 R2): only the curve named in the description
+        % (Tangential Curvature) is returned
+        ic = find(contains(lower(labels), 'coord'), 1);
+        iv = find(contains(lower(labels), 'curv'), 1);
+        if ~isempty(ic) && ~isempty(iv) && max(ic, iv) <= size(y, 2)
+            curves(end + 1) = struct('label', desc, 'x', y(:, ic), 'y', y(:, iv)); %#ok<AGROW>
+            continue;
+        end
         for j = 1:size(y, 2)
             if j <= numel(labels) && ~isempty(labels{j})
                 lab = labels{j};
