@@ -27,21 +27,21 @@ NASIL ÇALIŞIR
   4. ISO çizimi: ZOS-API analiz pencerelerinin grafiğini resim olarak
      vermez (OpticStudio arka planda, penceresiz çalışır), bu yüzden çizim
      ekran görüntüsü değildir; aynı ölçülerle yeniden çizilir. Yüzey profili
-     SAGG operandıyla (Zemax'ın kendi sag hesabı) okunur. Yüzey clear
+     SAGY operandıyla (Zemax'ın kendi sag hesabı) okunur. Yüzey clear
      semi-diameter'a kadar çizilir, oradan mekanik semi-diameter'a kadar düz
      flanş kabul edilir.
        Kenar kalınlık = CT + sag_arka(SD_arka) − sag_ön(SD_ön)
   5. Sag tablosu: Zemax Sag Table analizi, ilgili yüzey, varsayılan yöntem
      (Minimum Volume Removal). Adım = clear semi-diameter / nSagSteps,
      sagStepResolution'a yukarı yuvarlanır (tabloda ~10 Y değeri olur).
-     Tablodaki Sag sütunu SAGG ile karşılaştırılır; tutmazsa sayfada uyarı
+     Tablodaki Sag sütunu SAGY ile karşılaştırılır; tutmazsa sayfada uyarı
      yazılır (yanlış yüzey / ayar uygulanmamış olabilir).
   6. Curvature cross section: Zemax analizi, ilgili yüzey, varsayılan ayar
-     (Remove: None). Aynı eğriler SAGG profilinden de hesaplanır:
+     (Remove: None). Aynı eğriler SAGY profilinden de hesaplanır:
        tangential k_t = z'' / (1 + z'^2)^(3/2)
        sagittal   k_s = z' / (r · (1 + z'^2)^(1/2))
      Grafikte Zemax'ın verisi kullanılır; iki hesap arasındaki fark sayfada
-     yazılır. Zemax verisi alınamazsa SAGG hesabı çizilir ve belirtilir.
+     yazılır. Zemax verisi alınamazsa SAGY hesabı çizilir ve belirtilir.
 
 AYARLAR (User settings)
   lensFirstSurfaces, asphereSurfaces, nSagSteps, sagStepResolution,
@@ -111,7 +111,7 @@ def dosya_sec():
 
 
 def verileri_oku(TheSystem, baseName, outFolder):
-    """LDE'den lensleri ve asferik yüzeyleri bulur, SAGG profillerini, sag
+    """LDE'den lensleri ve asferik yüzeyleri bulur, SAGY profillerini, sag
     tablolarını ve curvature eğrilerini okur. Sonuç yalnızca Python verisidir
     (rapor sayfaları OpticStudio'suz çizilir)."""
     lensUnits = 'mm'
@@ -146,7 +146,7 @@ def verileri_oku(TheSystem, baseName, outFolder):
     print('Lenses (front surfaces): %s' % onler)
     print('Aspheric / Binary 2 surfaces: %s' % asph)
 
-    # Lens yüzeylerinin profilleri (SAGG)
+    # Lens yüzeylerinin profilleri (SAGY)
     profiller = {}
     for sn in sorted(set(lensSurfNos) | set(asph)):
         sd = surfs[sn]['semiDia']
@@ -235,11 +235,31 @@ def parametreleri_oku(surf):
     return pars
 
 
+_sagy_sutun = None   # SAGY'de Y koordinatinin yazildigi veri sutunu (0: Hx, 1: Hy)
+
+
 def sag_at(TheSystem, surfNo, r):
-    """Yüzeyin r (yerel y) noktalarındaki sag'ı, SAGG operandıyla."""
-    op = zc.ZOSAPI.Editors.MFE.MeritOperandType.SAGG
-    return np.array([float(TheSystem.MFE.GetOperandValue(op, int(surfNo), 0, 0, float(y), 0, 0, 0, 0))
-                     for y in np.ravel(r)])
+    """Yüzeyin r (yerel y) noktalarındaki sag'ı, SAGY operandıyla.
+    Y koordinatının hangi veri sütununa yazıldığı ilk eğri yüzeyde denenerek
+    bulunur: yanlış sütunda Y = 0 kalır ve sag sıfır döner."""
+    global _sagy_sutun
+    op = zc.ZOSAPI.Editors.MFE.MeritOperandType.SAGY
+    mfe = TheSystem.MFE
+
+    def deger(y, sutun):
+        d = [0.0] * 6
+        d[sutun] = float(y)
+        return float(mfe.GetOperandValue(op, int(surfNo), 0, *d))
+
+    r = np.ravel(r)
+    if _sagy_sutun is None:
+        ymax = float(np.max(np.abs(r))) if r.size else 0.0
+        v = [abs(deger(ymax, s)) for s in (0, 1)]
+        if max(v) == 0:
+            return np.zeros(r.size)          # düz yüzey: sütun henüz belirlenemez
+        _sagy_sutun = int(np.argmax(v))
+        print('SAGY: Y koordinati %s sutununda.' % ('Hx' if _sagy_sutun == 0 else 'Hy'))
+    return np.array([deger(y, _sagy_sutun) for y in r])
 
 
 def analiz_tipi(adlar):
@@ -267,7 +287,7 @@ def ayar_nesnesi(analiz, tip_adlari):
 
 def sag_tablosu(TheSystem, surfNo, step, txtFile):
     """Zemax Sag Table'ı bir yüzeyde çalıştırır; "Units are ..." satırından sona
-    kadar metni döndürür. not: tablo SAGG ile tutuyorsa '', yoksa uyarı."""
+    kadar metni döndürür. not: tablo SAGY ile tutuyorsa '', yoksa uyarı."""
     try:
         an = TheSystem.Analyses.New_Analysis(analiz_tipi(['SagTable', 'SurfaceSagTable']))
     except Exception as e:
@@ -303,7 +323,7 @@ def sag_tablosu(TheSystem, surfNo, step, txtFile):
     while satirlar and not satirlar[-1].strip():
         satirlar.pop()
 
-    # Kontrol: metindeki yüzey numarası ve Sag sütunu - SAGG
+    # Kontrol: metindeki yüzey numarası ve Sag sütunu - SAGY
     notlar = []
     m = re.search(r'surface\s+(\d+)', txt, re.IGNORECASE)
     if m and int(m.group(1)) != surfNo:
@@ -317,7 +337,7 @@ def sag_tablosu(TheSystem, surfNo, step, txtFile):
         zRef = sag_at(TheSystem, surfNo, rows[:, 0])
         err = np.max(np.abs(np.abs(rows[:, 1]) - np.abs(zRef)))
         if err > 1e-4 * max(1.0, np.max(np.abs(zRef))):
-            notlar.append('Tablodaki sag değerleri SAGG ile tutmuyor (fark %.3g mm).' % err)
+            notlar.append('Tablodaki sag değerleri SAGY ile tutmuyor (fark %.3g mm).' % err)
     else:
         notlar.append('Tablodan sayısal satır okunamadı.')
     return satirlar, ' '.join(notlar)
@@ -407,10 +427,10 @@ def curvature_profilden(P):
 
 
 def egri_sec(A, tur):
-    """tur: 'tan' ya da 'sag'. Bulunursa Zemax verisi, yoksa SAGG hesabı."""
+    """tur: 'tan' ya da 'sag'. Bulunursa Zemax verisi, yoksa SAGY hesabı."""
     C = A['calc']
     yCalc = C['kt'] if tur == 'tan' else C['ks']
-    x, y, kaynak = C['x'], yCalc, 'SAGG profilinden hesap'
+    x, y, kaynak = C['x'], yCalc, 'SAGY profilinden hesap'
     cv = A['apiCurves']
     idx = next((i for i, c in enumerate(cv) if tur in c[0].lower()), None)
     if idx is None and len(cv) == 2:
@@ -423,7 +443,7 @@ def egri_sec(A, tur):
             yc = np.interp(x[ok], C['x'], yCalc)
             aralik = max(np.ptp(yCalc), np.max(np.abs(yCalc)) * 1e-3, 1e-300)
             rel = np.max(np.abs(y[ok] - yc)) / aralik
-            kaynak += '  (SAGG hesabıyla fark: aralığın %%%.2g\'i)' % (100 * rel)
+            kaynak += '  (SAGY hesabıyla fark: aralığın %%%.2g\'i)' % (100 * rel)
             if rel > 0.05:
                 kaynak += '  UYARI: farklı yüzey / ayar olabilir'
     return x, y, kaynak
@@ -466,7 +486,7 @@ def ozet_sayfasi(baslik, dosyaAdi, veri):
               '- R: eğrilik yarıçapı (asferiklerde taban yarıçapı). CT: merkez kalınlık.',
               '- ET: kenar kalınlık = CT + sag_arka(SD_arka) - sag_ön(SD_ön) (flanşlarda).',
               '- Ø CA: clear aperture (2 x semi-diameter). Ø Mek.: mekanik çap.',
-              '- Çizimler SAGG profilinden çizilmiştir; ölçek orantılıdır.',
+              '- Çizimler SAGY profilinden çizilmiştir; ölçek orantılıdır.',
               '- Asferik yüzeylerin sag tablosu ve curvature grafikleri ilgili lens sayfasındadır.',
               '- DOE (Binary 2) zone tablosu ayrıca eklenir.']
     fig.text(0.06, 0.84, '\n'.join(satir), ha='left', va='top', fontsize=8, family=zc.YAZI_SABIT,
@@ -547,7 +567,7 @@ def curvature_grafikleri(fig, A, posT, posS):
 
 
 def lens_ciz(ax, L):
-    """Singlet'in ISO tarzı kesiti: SAGG profili, clear semi-diameter'dan mekanik
+    """Singlet'in ISO tarzı kesiti: SAGY profili, clear semi-diameter'dan mekanik
     semi-diameter'a düz flanş, ölçüler."""
     ax.set_aspect('equal')
     ax.axis('off')
