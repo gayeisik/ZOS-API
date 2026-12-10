@@ -26,17 +26,17 @@
 %   4. ISO çizimi: ZOS-API analiz pencerelerinin grafiğini resim olarak
 %      vermez (OpticStudio arka planda, penceresiz çalışır), bu yüzden çizim
 %      ekran görüntüsü değildir; MATLAB'da aynı ölçülerle yeniden çizilir.
-%      Yüzey profili SAGG operandıyla (Zemax'ın kendi sag hesabı) okunur.
+%      Yüzey profili SAGY operandıyla (Zemax'ın kendi sag hesabı) okunur.
 %      Yüzey clear semi-diameter'a kadar çizilir, oradan mekanik
 %      semi-diameter'a kadar düz flanş kabul edilir.
 %        Kenar kalınlık = CT + sag_arka(SD_arka) − sag_ön(SD_ön)
 %   5. Sag tablosu: Zemax Sag Table analizi, ilgili yüzey, varsayılan yöntem
 %      (Minimum Volume Removal). Adım = clear semi-diameter / nSagSteps,
 %      sagStepResolution'a yukarı yuvarlanır (tabloda ~10 Y değeri olur).
-%      Tablodaki Sag sütunu SAGG ile karşılaştırılır; tutmazsa sayfada uyarı
+%      Tablodaki Sag sütunu SAGY ile karşılaştırılır; tutmazsa sayfada uyarı
 %      yazılır (yanlış yüzey / ayar uygulanmamış olabilir).
 %   6. Curvature cross section: Zemax analizi, ilgili yüzey, varsayılan ayar
-%      (Remove: None). Aynı eğriler SAGG profilinden de hesaplanır:
+%      (Remove: None). Aynı eğriler SAGY profilinden de hesaplanır:
 %        tangential k_t = z'' / (1 + z'^2)^(3/2)
 %        sagittal   k_s = z' / (r · (1 + z'^2)^(1/2))
 %      Grafikte Zemax'ın verisi kullanılır; iki hesap arasındaki fark sayfada
@@ -54,6 +54,7 @@
 
 clc;
 clear;
+clear sagAt;   % SAGY column is found again in every run
 close all;
 
 %% User settings
@@ -135,7 +136,7 @@ try
     fprintf('Lenses (front surfaces): %s\n', mat2str(lensFirstSurfaces));
     fprintf('Aspheric / Binary 2 surfaces: %s\n', mat2str(asphereSurfaces));
 
-    % Surface profiles (SAGG) of every lens surface
+    % Surface profiles (SAGY) of every lens surface
     profiles = struct();
     for sn = lensSurfNos
         sd = surfs(sn + 1).semiDia;
@@ -322,12 +323,30 @@ end
 end
 
 function z = sagAt(TheSystem, surfNo, r)
-% Sag of a surface at radial coordinates r (along local y) with the SAGG operand
+% Sag of a surface at radial coordinates r (along local y) with the SAGY
+% operand. The data column that takes the Y coordinate is found once on the
+% first curved surface: in the wrong column Y stays 0 and the sag is 0.
+persistent col
+op = ZOSAPI.Editors.MFE.MeritOperandType.SAGY;
 z = zeros(size(r));
-op = ZOSAPI.Editors.MFE.MeritOperandType.SAGG;
-for j = 1:numel(r)
-    z(j) = TheSystem.MFE.GetOperandValue(op, surfNo, 0, 0, r(j), 0, 0, 0, 0);
+if isempty(col)
+    ymax = max(abs(r(:)));
+    v = [abs(sagyValue(TheSystem, op, surfNo, ymax, 1)), abs(sagyValue(TheSystem, op, surfNo, ymax, 2))];
+    if max(v) == 0
+        return;                       % flat surface: column cannot be found yet
+    end
+    [~, col] = max(v);
+    fprintf('SAGY: Y coordinate is in data column %d.\n', col);
 end
+for j = 1:numel(r)
+    z(j) = sagyValue(TheSystem, op, surfNo, r(j), col);
+end
+end
+
+function v = sagyValue(TheSystem, op, surfNo, y, col)
+d = zeros(1, 6);
+d(col) = y;
+v = TheSystem.MFE.GetOperandValue(op, surfNo, 0, d(1), d(2), d(3), d(4), d(5), d(6));
 end
 
 function C = curvatureFromProfile(P)
@@ -363,7 +382,7 @@ end
 
 function [lines, note] = runSagTable(TheSystem, surfNo, step, txtFile)
 % Runs Zemax's Sag Table on one surface and returns the text from
-% "Units are ..." to the end. note: '' if the table matches SAGG, else a warning.
+% "Units are ..." to the end. note: '' if the table matches SAGY, else a warning.
 lines = {};
 note = '';
 try
@@ -408,7 +427,7 @@ while ~isempty(lines) && isempty(strtrim(lines{end}))
     lines(end) = [];
 end
 
-% Check: surface number in the text, and the Sag column against SAGG
+% Check: surface number in the text, and the Sag column against SAGY
 msgs = {};
 m = regexp(txt, 'surface\s+(\d+)', 'tokens', 'once', 'ignorecase');
 if ~isempty(m) && str2double(m{1}) ~= surfNo
@@ -425,7 +444,7 @@ if ~isempty(rows)
     zRef = sagAt(TheSystem, surfNo, rows(:, 1));
     err = max(abs(abs(rows(:, 2)) - abs(zRef)));
     if err > 1e-4 * max(1, max(abs(zRef)))
-        msgs{end + 1} = sprintf('Tablodaki sag değerleri SAGG ile tutmuyor (fark %.3g mm).', err);
+        msgs{end + 1} = sprintf('Tablodaki sag değerleri SAGY ile tutmuyor (fark %.3g mm).', err);
     end
 else
     msgs{end + 1} = 'Tablodan sayısal satır okunamadı.';
@@ -525,7 +544,7 @@ else
 end
 x = C.x;
 y = yCalc;
-src = 'MATLAB (SAGG profilinden)';
+src = 'MATLAB (SAGY profilinden)';
 cv = A.apiCurves;
 idx = [];
 for i = 1:numel(cv)
@@ -547,7 +566,7 @@ if ~isempty(idx)
     rng = max(yCalc) - min(yCalc);
     rel = max(abs(y(ok) - yc), [], 'omitnan') / max(rng, max(abs(yCalc)) * 1e-3);
     if isfinite(rel)
-        src = sprintf('%s  (SAGG hesabıyla fark: aralığın %%%.2g''i)', src, 100 * rel);
+        src = sprintf('%s  (SAGY hesabıyla fark: aralığın %%%.2g''i)', src, 100 * rel);
         if rel > 0.05
             src = [src '  UYARI: farklı yüzey / ayar olabilir'];
         end
@@ -582,7 +601,7 @@ notes = {'', 'Notlar:', ...
     '- R: eğrilik yarıçapı (asferiklerde taban yarıçapı). CT: merkez kalınlık.', ...
     '- ET: kenar kalınlık = CT + sag_arka(SD_arka) - sag_ön(SD_ön) (flanşlarda).', ...
     '- Ø CA: clear aperture (2 x semi-diameter). Ø Mek.: mekanik çap.', ...
-    '- Çizimler SAGG profilinden MATLAB ile çizilmiştir; ölçek 1:1 orantılıdır.', ...
+    '- Çizimler SAGY profilinden MATLAB ile çizilmiştir; ölçek 1:1 orantılıdır.', ...
     '- Asferik yüzeylerin sag tablosu ve curvature grafikleri ilgili lens sayfasındadır.', ...
     '- DOE (Binary 2) zone tablosu ayrıca eklenir.'};
 annotation(fig, 'textbox', [0.06 0.08 0.88 0.76], 'String', [info, rows, notes], ...
@@ -683,7 +702,7 @@ annotation(fig, 'textbox', pos, 'String', lines, 'FontName', 'Courier New', 'Fon
 end
 
 function drawLens(ax, L)
-% ISO-style cross section of a singlet: profile from SAGG, flats from the
+% ISO-style cross section of a singlet: profile from SAGY, flats from the
 % clear semi-diameter to the mechanical semi-diameter, with dimensions.
 hold(ax, 'on');
 axis(ax, 'equal');
