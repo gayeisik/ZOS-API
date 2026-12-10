@@ -18,11 +18,16 @@
 %      değiştirilmez, kaydedilmez).
 %   2. Lensler LDE'den bulunur: malzemesi olan (MIRROR olmayan) her yüzey i
 %      bir lensin ön yüzeyi, i+1 arka yüzeyidir (Zemax'ta ISO çiziminde ilk
-%      yüzeyi seçip "singlet" demekle aynı). İstenirse lensFirstSurfaces ile
-%      ön yüzeyler elle verilir.
+%      yüzeyi seçip "singlet" demekle aynı). Lens numaraları dosyadaki
+%      sıradır.
 %   3. Asferik yüzeyler: yüzey tipi Even/Odd/Extended Asphere, Binary 2 vb.
-%      ya da konik sabiti sıfırdan farklı Standard yüzey. İstenirse
-%      asphereSurfaces ile elle verilir.
+%      ya da konik sabiti sıfırdan farklı Standard yüzey.
+%   SEÇİM: selectionDialog = true ise iki pencere açılır: önce rapora
+%      girecek lensler (hepsi seçili gelir), sonra seçilen lenslerin
+%      yüzeylerinden sag tablosu / curvature istenenler (asferik / Binary 2
+%      olanlar seçili gelir; küresel bir yüzey de eklenebilir). Pencere
+%      yerine lensFirstSurfaces (lenslerin ön yüzeyleri) ve asphereSurfaces
+%      ile liste elle de verilebilir.
 %   4. ISO çizimi: ZOS-API analiz pencerelerinin grafiğini resim olarak
 %      vermez (OpticStudio arka planda, penceresiz çalışır), bu yüzden çizim
 %      ekran görüntüsü değildir; MATLAB'da aynı ölçülerle yeniden çizilir.
@@ -43,7 +48,7 @@
 %      yazılır. Zemax verisi alınamazsa MATLAB hesabı çizilir ve belirtilir.
 %
 % AYARLAR (User settings)
-%   lensFirstSurfaces, asphereSurfaces, nSagSteps, sagStepResolution,
+%   selectionDialog, lensFirstSurfaces, asphereSurfaces, nSagSteps, sagStepResolution,
 %   nProfilePoints, useDecimalComma, reportTitle
 %
 % ÇIKTILAR (dosyanın klasöründe "URETILEBILIRLIK RAPORU" klasörüne)
@@ -58,6 +63,8 @@ clear sagAt;   % SAGY column is found again in every run
 close all;
 
 %% User settings
+selectionDialog   = true;   % true: lensler ve yüzeyler çalışırken pencereden seçilir
+                            %       (aşağıdaki iki liste verilmişse pencere açılmaz)
 lensFirstSurfaces = [];     % [] = otomatik; ya da lenslerin ön yüzey numaraları, örn. [3 5 9]
 asphereSurfaces   = [];     % [] = otomatik; ya da sag/curvature istenen yüzeyler, örn. [4 13]
 nSagSteps         = 10;     % sag tablosunda 0'dan clear semi-diameter'a kadar adım sayısı
@@ -111,24 +118,75 @@ try
     nSurf = numel(surfs);
 
     % Lenses: front surface i (has a material), back surface i+1
-    if isempty(lensFirstSurfaces)
-        lensFirstSurfaces = [];
-        for i = 1:nSurf - 2
-            s = surfs(i + 1);   % surfs(1) is the object surface (surface 0)
-            if s.isGlass && s.thickness > 0 && ~s.isCoordBreak
-                lensFirstSurfaces(end + 1) = s.no; %#ok<AGROW>
-            end
+    allFronts = [];
+    for i = 1:nSurf - 2
+        s = surfs(i + 1);   % surfs(1) is the object surface (surface 0)
+        if s.isGlass && s.thickness > 0 && ~s.isCoordBreak
+            allFronts(end + 1) = s.no; %#ok<AGROW>
         end
     end
-    lensFirstSurfaces = lensFirstSurfaces(:)';
-    if isempty(lensFirstSurfaces)
+    if isempty(allFronts) && isempty(lensFirstSurfaces)
         error('No lens found in the file (no surface with a material).');
     end
 
-    % Aspheric surfaces among the lens surfaces
+    manualLenses = ~isempty(lensFirstSurfaces);
+    if manualLenses
+        lensFirstSurfaces = lensFirstSurfaces(:)';
+    elseif selectionDialog
+        labels = cell(1, numel(allFronts));
+        for i = 1:numel(allFronts)
+            f = allFronts(i);
+            asTxt = '';
+            for n = [f f + 1]
+                if surfs(n + 1).isAsphere
+                    asTxt = [asTxt sprintf('   [asferik S%d]', n)]; %#ok<AGROW>
+                end
+            end
+            labels{i} = sprintf('Lens %d:  S%d / S%d   %-10s  R %s / %s%s', i, f, f + 1, ...
+                surfs(f + 1).material, fmtR(surfs(f + 1).radius), fmtR(surfs(f + 2).radius), asTxt);
+        end
+        [sel, ok] = listdlg('ListString', labels, 'SelectionMode', 'multiple', ...
+            'InitialValue', 1:numel(labels), 'ListSize', [520 300], 'Name', 'Lens seçimi', ...
+            'PromptString', 'Rapora girecek lensleri seçin (Ctrl / Shift ile çoklu seçim):');
+        if ~ok
+            error('Selection cancelled.');
+        end
+        lensFirstSurfaces = allFronts(sel);
+    else
+        lensFirstSurfaces = allFronts;
+    end
+    if isempty(lensFirstSurfaces)
+        error('No lens selected.');
+    end
+
+    % Surfaces for the sag table and curvature
     lensSurfNos = unique([lensFirstSurfaces(:); lensFirstSurfaces(:) + 1])';
-    if isempty(asphereSurfaces)
-        asphereSurfaces = lensSurfNos([surfs(lensSurfNos + 1).isAsphere]);
+    isAs = [surfs(lensSurfNos + 1).isAsphere];
+    if ~isempty(asphereSurfaces)
+        asphereSurfaces = asphereSurfaces(:)';
+    elseif selectionDialog && ~manualLenses
+        labels = cell(1, numel(lensSurfNos));
+        for i = 1:numel(lensSurfNos)
+            n = lensSurfNos(i);
+            asTxt = '';
+            if isAs(i)
+                asTxt = '   (asferik / Binary 2)';
+            end
+            labels{i} = sprintf('S%d   %-16s  R %s%s', n, surfs(n + 1).typeName, fmtR(surfs(n + 1).radius), asTxt);
+        end
+        init = find(isAs);
+        if isempty(init)
+            init = [];
+        end
+        [sel, ok] = listdlg('ListString', labels, 'SelectionMode', 'multiple', ...
+            'InitialValue', init, 'ListSize', [520 300], 'Name', 'Yüzey seçimi', ...
+            'PromptString', 'Sag tablosu ve curvature istenen yüzeyleri seçin:');
+        if ~ok
+            error('Selection cancelled.');
+        end
+        asphereSurfaces = lensSurfNos(sel);
+    else
+        asphereSurfaces = lensSurfNos(isAs);
     end
     asphereSurfaces = asphereSurfaces(:)';
 
@@ -162,6 +220,9 @@ try
 
         L = struct();
         L.no = k;
+        if any(allFronts == f)
+            L.no = find(allFronts == f, 1);   % lens number in file order
+        end
         L.front = sF;
         L.back = sB;
         L.material = sF.material;
