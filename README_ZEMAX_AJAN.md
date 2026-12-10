@@ -39,7 +39,9 @@ copy config.example.yaml config.yaml
 
 ## Çalıştırma
 
-**1) Önce Zemax'sız deneme.** Bu adım yalnızca model bağlantısını ve araç çağırmayı test eder:
+**1) Önce Zemax'sız deneme (`--mock`).** Zemax açılmaz; yerine basit bir sahte lens kullanılır.
+Amaç yalnızca şirket modelinin bağlandığını ve araçları doğru çağırdığını görmektir. Çıkan sayılar
+gerçek optik sonuç **değildir**. Bu adım çalışıyorsa sonraki adıma geçin:
 ```bat
 python -m zemax_agent --mock --goal "EFL'i 50 mm'ye çek ve MTF'i kontrol et"
 ```
@@ -64,7 +66,10 @@ yaptığı değişiklikleri Zemax penceresinde canlı olarak görürsünüz.
 ## Güvenlik ve sınırlar
 - Model yalnızca `tools.py`'deki araçları çağırabilir; dosya silme veya komut çalıştırma yetkisi yoktur.
 - Kayıtlar yalnızca çıktı klasörüne yapılır.
-- Ajan, mevcut **merit fonksiyonu** ile optimize eder. Merit fonksiyonunu dosyada önceden hazırlayın.
+- Merit fonksiyonunu ajan kurar (`build_merit_function`): Zemax Optimization Wizard ile RMS spot
+  veya wavefront, cam ve hava kalınlık sınırları, hedefinizden gelen EFL ve maksimum uzunluk kısıtları.
+  Gerekirse `add_operand` ile ek operand ekler. Kendi merit fonksiyonunuzu korumak istiyorsanız
+  hedefe "merit fonksiyonuna dokunma" yazın.
 - Sonuçlar bir başlangıç noktasıdır. Tolerans ve üretilebilirlik kontrolünü mühendis yapmalıdır
   (bunun için mevcut MATLAB scriptleri kullanılabilir).
 

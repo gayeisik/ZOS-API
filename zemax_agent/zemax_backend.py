@@ -198,6 +198,69 @@ class ZemaxBackend:
         return {"merit": merit, "num_operands": int(mfe.NumberOfOperands),
                 "top_operands": rows[:max_rows]}
 
+    # ------------------------------------------------------- merit fonksiyonu
+    def _insert_operand(self, row, op_type, target=0.0, weight=1.0, params=None):
+        Z = self.ZOSAPI.Editors.MFE
+        op = self.system.MFE.InsertNewOperandAt(row)
+        op.ChangeType(getattr(Z.MeritOperandType, op_type.upper()))
+        for k, v in enumerate(params or [], 1):
+            if v is None:
+                continue
+            cell = op.GetOperandCell(getattr(Z.MeritColumn, f"Param{k}"))
+            if cell.DataType == self.ZOSAPI.Editors.CellDataType.Integer:
+                cell.IntegerValue = int(round(v))
+            else:
+                cell.DoubleValue = float(v)
+        op.Target = float(target)
+        op.Weight = float(weight)
+        return op
+
+    def build_merit_function(self, criterion="spot", reference="centroid", rings=3,
+                             efl_target=None, efl_weight=1.0, max_total_length=None,
+                             glass_min=1.0, glass_max=20.0, glass_edge=1.0,
+                             air_min=0.1, air_max=1000.0, air_edge=0.1) -> dict:
+        """Mevcut merit fonksiyonunu silip Zemax Optimization Wizard ile yenisini kurar,
+        üstüne EFL ve toplam uzunluk kısıtlarını ekler."""
+        mfe = self.system.MFE
+        mfe.DeleteAllRows()
+        w = mfe.SEQOptimizationWizard
+        w.Type = 0  # RMS
+        w.Data = {"wavefront": 0, "spot": 1}[criterion]
+        w.Reference = {"centroid": 0, "chief": 1}[reference]
+        w.Ring = max(0, min(int(rings), 20) - 1)
+        w.Arm = 0   # 6 kol
+        w.IsGlassUsed = True
+        w.GlassMin, w.GlassMax, w.GlassEdgeThickness = glass_min, glass_max, glass_edge
+        w.IsAirUsed = True
+        w.AirMin, w.AirMax, w.AirEdgeThickness = air_min, air_max, air_edge
+        w.CommonSettings.OK()
+
+        added = []
+        row = 1
+        if efl_target is not None:
+            self._insert_operand(row, "EFFL", efl_target, efl_weight)
+            added.append(f"EFFL = {efl_target} (ağırlık {efl_weight})")
+            row += 1
+        if max_total_length is not None:
+            self._insert_operand(row, "TOTR", 0, 0)
+            self._insert_operand(row + 1, "OPLT", max_total_length, 1.0, [row])
+            added.append(f"TOTR < {max_total_length}")
+            row += 2
+        return {"criterion": criterion, "reference": reference, "rings": rings,
+                "glass_limits": [glass_min, glass_max, glass_edge],
+                "air_limits": [air_min, air_max, air_edge],
+                "constraints": added,
+                "num_operands": int(mfe.NumberOfOperands),
+                "merit": float(mfe.CalculateMeritFunction())}
+
+    def add_operand(self, type: str, target: float = 0.0, weight: float = 1.0,
+                    params: list | None = None, row: int = 1) -> dict:
+        self._insert_operand(row, type, target, weight, params)
+        op = self.system.MFE.GetOperandAt(row)
+        self.system.MFE.CalculateMeritFunction()
+        return {"row": row, "type": str(op.Type), "target": float(op.Target),
+                "weight": float(op.Weight), "value": float(op.Value)}
+
     def optimize(self, algorithm: str = "DLS", cycles: str = "auto") -> dict:
         Z = self.ZOSAPI.Tools.Optimization
         before = float(self.system.MFE.CalculateMeritFunction())

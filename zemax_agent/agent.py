@@ -24,6 +24,10 @@ araçlarla Zemax'tan al.
 Çalışma şekli:
 1. Önce get_system_info, get_prescription ve get_merit_function ile mevcut durumu incele,
    ardından analyze_mtf(tag="baslangic") ile başlangıç MTF'ini al.
+   Merit fonksiyonu boşsa, sadece birkaç satırsa ya da kullanıcının hedefiyle uyuşmuyorsa,
+   build_merit_function ile hedeften türeterek yeniden kur (EFL hedefi, maksimum uzunluk,
+   cam/hava sınırları). Gerekirse add_operand ile ek kısıt koy. Kullanıcı "merit
+   fonksiyonuna dokunma" dediyse kurma. Kurduğun merit fonksiyonunu raporda açıkla.
 2. Hedefe göre küçük ve gerekçeli değişiklikler yap: değişken ata, gerekirse cam veya
    kalınlık değiştir, sonra optimize et.
 3. Her önemli adımdan sonra analyze_mtf ile sonucu ölç ve başlangıçla karşılaştır.

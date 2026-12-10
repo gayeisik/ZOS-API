@@ -41,7 +41,24 @@ TOOL_SCHEMAS = [
         {"index": _INT}, ["index"]),
     _fn("remove_surface", "Verilen indeksteki yüzeyi siler.", {"index": _INT}, ["index"]),
     _fn("get_merit_function", "Merit değeri ve en çok katkı yapan operandlar."),
-    _fn("optimize", "Zemax yerel optimizasyonu çalıştırır (mevcut merit fonksiyonu ve "
+    _fn("build_merit_function",
+        "Mevcut merit fonksiyonunu SİLER ve Zemax Optimization Wizard ile yenisini kurar "
+        "(RMS spot veya wavefront, cam/hava kalınlık sınırları), üstüne isteğe bağlı EFL "
+        "hedefi ve maksimum toplam uzunluk kısıtı ekler. Afokal sistemlerde efl_target verme.",
+        {"criterion": {"type": "string", "enum": ["spot", "wavefront"]},
+         "reference": {"type": "string", "enum": ["centroid", "chief"]},
+         "rings": {"type": "integer", "description": "Pupil halka sayısı, genelde 3"},
+         "efl_target": _NUM, "efl_weight": _NUM,
+         "max_total_length": {"type": "number", "description": "TOTR üst sınırı (lens birimi)"},
+         "glass_min": _NUM, "glass_max": _NUM, "glass_edge": _NUM,
+         "air_min": _NUM, "air_max": _NUM, "air_edge": _NUM}),
+    _fn("add_operand", "Merit fonksiyonuna tek bir operand ekler (ör. REAY, DIMX, MNCG, "
+        "AXCL). params: Zemax'taki Param1..Param8 sırasıyla.",
+        {"type": {"type": "string"}, "target": _NUM, "weight": _NUM,
+         "params": {"type": "array", "items": {"type": "number"}},
+         "row": {"type": "integer", "description": "Eklenecek satır, varsayılan 1"}},
+        ["type"]),
+    _fn("optimize","Zemax yerel optimizasyonu çalıştırır (mevcut merit fonksiyonu ve "
         "değişkenlerle).",
         {"algorithm": {"type": "string", "enum": ["DLS", "OD"]},
          "cycles": {"type": "string", "enum": ["auto", "1", "5", "10", "50"]}}),

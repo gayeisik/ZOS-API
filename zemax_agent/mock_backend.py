@@ -137,6 +137,20 @@ class MockBackend:
                                   "weight": 1.0, "value": self._efl(),
                                   "contribution_%": 100.0}]}
 
+    def build_merit_function(self, criterion="spot", efl_target=None, max_total_length=None,
+                             **kw):
+        if efl_target is not None:
+            self.target_efl = float(efl_target)
+        self.extra_ops = []
+        return {"criterion": criterion, "constraints":
+                [f"EFFL = {efl_target}"] if efl_target is not None else [],
+                "merit": self._merit(), "note": "mock"}
+
+    def add_operand(self, type, target=0.0, weight=1.0, params=None, row=1):
+        getattr(self, "extra_ops", []).append(type)
+        return {"row": row, "type": type.upper(), "target": target, "weight": weight,
+                "note": "mock: merit'e etkisi yok"}
+
     def optimize(self, algorithm="DLS", cycles="auto"):
         before = self._merit()
         rad_vars = [s for s in self.surfaces if "radius" in s["variables"]]

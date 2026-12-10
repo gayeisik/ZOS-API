@@ -17,6 +17,8 @@ from zemax_agent.tools import ToolRunner
 
 SCRIPT = [
     ("get_system_info", {}),
+    ("build_merit_function", {"criterion": "spot", "efl_target": 50, "max_total_length": 70}),
+    ("add_operand", {"type": "MNCG", "target": 2, "params": [1, 6]}),
     ("analyze_mtf", {"tag": "baslangic"}),
     ("set_variable", {"surface": 6, "param": "radius"}),
     ("optimize", {"cycles": "auto"}),
@@ -49,7 +51,7 @@ class FakeClient:
 
 @pytest.mark.parametrize("mode", ["native", "text"])
 def test_agent_loop(tmp_path, mode):
-    backend = MockBackend(target_efl=50)
+    backend = MockBackend(target_efl=40)
     runner = ToolRunner(backend, str(tmp_path), pixel_pitch_um=15,
                         mtf_targets={"nyq/2": 0.3})
     agent = DesignAgent(FakeClient(mode), "fake", runner, tool_mode=mode, log=lambda *_: None)
