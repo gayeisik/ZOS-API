@@ -29,3 +29,4 @@ yaptığı, nasıl çalıştığı, hesapları ve "User settings" bölümü yaza
 | `Eslestirmeli_Montaj_Analizi.m` | Eşleştirmeli montaj analizi | Evet |
 | `MC_IRR_Dagilim.m` | Monte Carlo IRR dağılımı (TEZI / TIRR), ölçümle karşılaştırma | Evet |
 | `IRR_Olcum_Oku.m` | `MC_IRR_Dagilim.m`'in kullandığı ölçüm okuma fonksiyonu | – |
+| `Uretilebilirlik_Raporu.m` | Üretilebilirlik raporu: her lensin ISO tarzı çizimi, asferik / Binary 2 yüzeylerin sag tablosu ve curvature grafikleri (A4 PDF) | Evet |
