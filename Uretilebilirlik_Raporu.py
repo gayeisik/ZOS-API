@@ -471,6 +471,14 @@ def curvature_zemax(TheSystem, surfNo):
                 etiketler = [str(e) for e in ds.SeriesLabels]
             except Exception:
                 etiketler = []
+            kucuk = [e.lower() for e in etiketler]
+            ic = next((j for j, e in enumerate(kucuk) if 'coord' in e), None)
+            iv = next((j for j, e in enumerate(kucuk) if 'curv' in e), None)
+            if ic is not None and iv is not None and max(ic, iv) < y.shape[1]:
+                # Tek seri, sütunlar 'Y-Coordinate' ve 'Curvature' (OpticStudio 2025 R2):
+                # yalnızca açıklamadaki eğri (Tangential Curvature) gelir
+                egriler.append((desc, y[:, ic], y[:, iv]))
+                continue
             for j in range(y.shape[1]):
                 lab = etiketler[j] if j < len(etiketler) and etiketler[j] else desc
                 egriler.append((lab, x, y[:, j]))
