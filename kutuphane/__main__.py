@@ -42,6 +42,11 @@ def main(argv=None):
     sub = p.add_subparsers(dest="komut", required=True)
     a = sub.add_parser("indeksle", help="Klasörlerdeki dosyaları oku ve fihrist çıkar")
     a.add_argument("klasorler", nargs="+")
+    a.add_argument("--haric", action="append", default=None, metavar="KALIP",
+                   help="Atlanacak dosya adı kalıbı, ör. --haric \"*_eski*\" (birden çok verilebilir). "
+                        "Varsayılan: MC_*")
+    a.add_argument("--mc-dahil", action="store_true",
+                   help="Monte Carlo (MC_*) dosyalarını da oku")
     a = sub.add_parser("ara", help="Kütüphanede ara (model kullanmaz)")
     a.add_argument("soru")
     a.add_argument("-n", type=int, default=6)
@@ -59,8 +64,12 @@ def main(argv=None):
         for d in args.klasorler:
             if not os.path.isdir(d):
                 sys.exit(f"Klasör bulunamadı: {d}")
-        st = k.indeksle(args.klasorler)
-        print(f"\nBitti. {st['toplam']} dosya ({st['yeni_veya_degisen']} yeni/değişen), "
+        from .indeks import VARSAYILAN_HARIC
+        haric = [] if args.mc_dahil else list(VARSAYILAN_HARIC)
+        haric += args.haric or []
+        st = k.indeksle(args.klasorler, haric=tuple(haric))
+        print(f"\nBitti. {st['toplam']} dosya ({st['yeni_veya_degisen']} yeni/değişen, "
+              f"{st['atlanan']} atlandı), "
               f"{st['parca']} parça. Hata: {st['hata']}, uyarı: {st['uyari']}.")
         print(f"İndeks: {k.dir}")
         return

@@ -36,6 +36,9 @@ python -m kutuphane indeksle C:\Egitim_Malzemesi
 - İlk seferde yüzlerce kitap için birkaç dakika sürebilir.
 - Sonra yeni dosya ekleyince aynı komutu tekrar çalıştırın. **Sadece yeni veya değişen
   dosyalar** okunur, gerisi hızlı geçer.
+- Adı **`MC_` ile başlayan dosyalar (Zemax Monte Carlo kopyaları) otomatik atlanır.**
+  Başka dosyaları da atlamak için: `--haric "*_eski*"`. MC dosyalarını da okumak için:
+  `--mc-dahil`.
 - "UYARI: ... taranmış (resim) olabilir" çıkarsa o PDF'te yazı yok demektir; o dosya
   için yazı tanıma (OCR) gerekir.
 

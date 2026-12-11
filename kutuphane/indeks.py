@@ -11,6 +11,7 @@ Yapı (indeks klasörü):
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import math
 import os
@@ -32,6 +33,9 @@ which can was were will not into than then also these those such
 """.translate(_FOLD).split())
 
 K1, B = 1.5, 0.75
+
+# Varsayılan olarak atlanan dosyalar: Zemax Monte Carlo kopyaları (MC_T0001.zmx vb.)
+VARSAYILAN_HARIC = ("MC_*",)
 
 
 def normalize(text: str) -> str:
@@ -71,17 +75,26 @@ class Kutuphane:
         h = hashlib.sha1(os.path.abspath(path).lower().encode("utf-8")).hexdigest()[:16]
         return os.path.join(self.cache_dir, f"{h}.pkl")
 
-    def indeksle(self, klasorler: list[str], log=print) -> dict:
+    def indeksle(self, klasorler: list[str], log=print,
+                 haric: tuple[str, ...] = VARSAYILAN_HARIC) -> dict:
+        """haric: atlanacak dosya adı kalıpları (büyük/küçük harf duyarsız), ör. ("MC_*",)."""
         os.makedirs(self.cache_dir, exist_ok=True)
-        bulunan = []
+        kaliplar = [h.lower() for h in haric]
+        bulunan, atlanan = [], 0
         for k in klasorler:
             for root, _, files in os.walk(k):
                 for f in files:
-                    if f.lower().endswith(okuyucu.DESTEKLENEN) and not f.startswith("~$"):
-                        bulunan.append(os.path.abspath(os.path.join(root, f)))
+                    if not f.lower().endswith(okuyucu.DESTEKLENEN) or f.startswith("~$"):
+                        continue
+                    if any(fnmatch.fnmatch(f.lower(), kp) for kp in kaliplar):
+                        atlanan += 1
+                        continue
+                    bulunan.append(os.path.abspath(os.path.join(root, f)))
         bulunan.sort()
+        log(f"{len(bulunan)} dosya bulundu, {atlanan} dosya atlandı ({', '.join(haric) or '-'}).")
 
-        stats = {"toplam": len(bulunan), "yeni_veya_degisen": 0, "hata": 0, "uyari": 0}
+        stats = {"toplam": len(bulunan), "yeni_veya_degisen": 0, "hata": 0, "uyari": 0,
+                 "atlanan": atlanan}
         files, all_chunks = {}, []
         for i, path in enumerate(bulunan, 1):
             st = os.stat(path)
@@ -112,6 +125,12 @@ class Kutuphane:
                            "n": len(data["parts"])}
             for p in data["parts"]:
                 all_chunks.append({"file": path, "page": p["page"], "text": p["text"]})
+
+        # Artık kullanılmayan önbellek dosyalarını sil (ör. önceden okunmuş MC dosyaları)
+        gecerli = {os.path.basename(self._cache_path(p)) for p in files}
+        for f in os.listdir(self.cache_dir):
+            if f.endswith(".pkl") and f not in gecerli:
+                os.remove(os.path.join(self.cache_dir, f))
 
         postings = defaultdict(list)
         lengths = []

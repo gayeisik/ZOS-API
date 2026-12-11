@@ -160,3 +160,19 @@ def test_mcp_server_stdio(lib):
                 assert "3 dosya" in res.content[0].text
 
     asyncio.run(run())
+
+
+def test_mc_files_skipped_and_cleaned(tmp_path):
+    src = tmp_path / "Proje1"
+    src.mkdir()
+    for name in ("nominal.zmx", "MC_T0001.zmx", "mc_t0002.ZMX"):
+        (src / name).write_bytes(ZMX.encode("utf-16"))
+    k = Kutuphane(str(tmp_path / "idx"))
+    # önce MC dahil oku (kullanıcının ilk çalıştırması gibi)
+    st = k.indeksle([str(src)], log=lambda *_: None, haric=())
+    assert st["toplam"] == 3 and len(os.listdir(k.cache_dir)) == 3
+    # sonra varsayılan ayarla: MC'ler atlanır ve önbellekten silinir
+    st = k.indeksle([str(src)], log=lambda *_: None)
+    assert st["toplam"] == 1 and st["atlanan"] == 2
+    assert len(os.listdir(k.cache_dir)) == 1
+    assert {os.path.basename(c["file"]) for c in k.chunks} == {"nominal.zmx"}
