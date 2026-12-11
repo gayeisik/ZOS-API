@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 
 # Script olarak çalıştırılınca da paketi bulabilsin
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -32,8 +33,31 @@ TALIMAT = ("Şirketin optik kütüphanesi: kitaplar, raporlar ve Zemax tasarıml
            "(dosya adı ve sayfa) belirt. Kaynakta olmayanı uydurma.")
 
 
+class _Gecikmeli:
+    """Fihristi arka planda yükler. Büyük fihristin yüklenmesi uzun sürebilir;
+    Continue bağlantı kurarken beklemesin diye sunucu hemen açılır, fihrist
+    ilk arama anında hazır değilse o arama yüklenmesini bekler."""
+
+    def __init__(self, indeks_dir: str):
+        self._k, self._hata = None, None
+        self._t = threading.Thread(target=self._yukle, args=(indeks_dir,), daemon=True)
+        self._t.start()
+
+    def _yukle(self, d):
+        try:
+            self._k = Kutuphane(d)
+        except Exception as e:  # hatayı araç cevabında göster
+            self._hata = e
+
+    def __getattr__(self, name):
+        self._t.join()
+        if self._hata is not None:
+            raise RuntimeError(f"Fihrist yüklenemedi: {self._hata}")
+        return getattr(self._k, name)
+
+
 def sunucu_olustur(indeks_dir: str):
-    k = Kutuphane(indeks_dir)
+    k = _Gecikmeli(indeks_dir)
     server = _Server(name="kutuphane", instructions=TALIMAT)
 
     @server.tool()
