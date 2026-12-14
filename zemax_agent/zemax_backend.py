@@ -16,7 +16,7 @@ import os
 
 import numpy as np
 
-from . import analysis
+from . import analysis, genel
 
 PARAMS = ("radius", "thickness", "conic")
 
@@ -105,6 +105,15 @@ class ZemaxBackend:
         once = bool(ap.AFocalImageSpace)
         ap.AFocalImageSpace = bool(afocal)
         return {"afocal_once": once, "afocal_simdi": self._is_afocal()}
+
+    def get_setting(self, path: str = "") -> dict:
+        return genel.ayar_oku(self.system.SystemData, path)
+
+    def set_setting(self, path: str, value) -> dict:
+        return genel.ayar_yaz(self.system.SystemData, path, value)
+
+    def run_code(self, code: str) -> dict:
+        return genel.kod_calistir(self.system, self.ZOSAPI, code)
 
     def open_file(self, path: str) -> dict:
         if not self.system.LoadFile(path, False):

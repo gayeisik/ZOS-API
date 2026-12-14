@@ -40,6 +40,17 @@ Kaydedin, `Ctrl+Shift+P` → **Reload Window**. Continue → dişli → **Tools*
    > 4. ve 6. yüzeylerin yarıçaplarını değişken yap ve optimize et, sonra MTF'i karşılaştır.
    > Bu hali "deneme_v2" adıyla kaydet.
 
+## Her iş için ayrı araç gerekmez
+
+Sık kullanılan işlerin (özet, MTF, optimize, merit…) kendi aracı var. Geri kalan her şey
+için model iki genel yol kullanır:
+- **zemax_ayar_oku / zemax_ayar_yaz**: System Explorer'daki her ayar (afokal, açıklık,
+  birimler, fieldler, dalga boyları…).
+- **zemax_kod_calistir**: Multi-Configuration, Tolerance, field/dalga boyu ekleme, özel
+  analizler gibi işler için kısa bir Zemax kodu yazıp çalıştırır. Bu kod dosya kaydedemez,
+  tasarımı kapatamaz, bilgisayardaki dosyalara dokunamaz; ilk değişiklikten önce yedek
+  yine otomatik alınır.
+
 ## Güvenlik
 
 - Tasarımı değiştiren **ilk** işlemden önce açık tasarımın **yedeği otomatik alınır**
@@ -58,6 +69,9 @@ Kaydedin, `Ctrl+Shift+P` → **Reload Window**. Continue → dişli → **Tools*
 | zemax_yuzey_degistir, zemax_degisken_yap, zemax_optimize, zemax_operand_ekle | Açık tasarımı değiştirir | Tercihinize bağlı (yedek otomatik alınıyor) |
 | zemax_yuzey_ekle, zemax_yuzey_sil | Yüzey ekler/siler | Ask First önerilir |
 | zemax_afokal_ayarla | Afocal Image Space kutusunu açar/kapatır | Ask First önerilir |
+| zemax_ayar_oku | System Explorer'daki herhangi bir ayarı okur | Automatic |
+| zemax_ayar_yaz | System Explorer'daki herhangi bir ayarı değiştirir | Ask First önerilir |
+| zemax_kod_calistir | Özel aracı olmayan her iş için kısa Zemax kodu çalıştırır (kaydetme, dosya kapatma ve bilgisayardaki dosyalara erişim engelli) | **Ask First** |
 | zemax_merit_kur | Mevcut merit fonksiyonunu **siler**, yenisini kurar | **Ask First** |
 | zemax_dosya_ac | Açık tasarımı kapatıp başka dosya açar | **Ask First** |
 

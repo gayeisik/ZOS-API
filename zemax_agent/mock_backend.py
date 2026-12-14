@@ -12,7 +12,9 @@ import math
 
 import numpy as np
 
-from . import analysis
+from types import SimpleNamespace as _NS
+
+from . import analysis, genel
 
 GLASS_N = {"": 1.0, "AIR": 1.0, "N-BK7": 1.5168, "N-SK16": 1.6204, "SK16": 1.6204,
            "F2": 1.6200, "N-F2": 1.6200, "N-SF5": 1.6727, "N-LAK9": 1.6910,
@@ -41,7 +43,9 @@ class MockBackend:
             _surf(math.inf, 0.0, comment="IMA"),
         ]
         self.epd = 10.0
-        self.afocal = False
+        # Genel ayar araçlarını denemek için SystemData benzeri küçük bir ağaç
+        self.system = _NS(SystemData=_NS(Aperture=_NS(AFocalImageSpace=False,
+                                                       ApertureValue=10.0)))
         self.wavelengths = [0.486, 0.587, 0.656]
         self.fields_y = [0.0, 14.0, 20.0]
 
@@ -81,7 +85,7 @@ class MockBackend:
 
     def get_system_info(self):
         efl = self._efl()
-        return {"file": self.current_file, "units": "Millimeters", "afocal": self.afocal,
+        return {"file": self.current_file, "units": "Millimeters", "afocal": self.system.SystemData.Aperture.AFocalImageSpace,
                 "aperture_type": "EntrancePuptilDiameter", "aperture_value": self.epd,
                 "wavelengths_um": self.wavelengths, "field_type": "Angle",
                 "fields": [{"x": 0.0, "y": y} for y in self.fields_y],
@@ -101,8 +105,18 @@ class MockBackend:
         return {"surfaces": out}
 
     def set_afocal(self, afocal=True):
-        once, self.afocal = self.afocal, bool(afocal)
-        return {"afocal_once": once, "afocal_simdi": self.afocal}
+        ap = self.system.SystemData.Aperture
+        once, ap.AFocalImageSpace = ap.AFocalImageSpace, bool(afocal)
+        return {"afocal_once": once, "afocal_simdi": ap.AFocalImageSpace}
+
+    def get_setting(self, path=""):
+        return genel.ayar_oku(self.system.SystemData, path)
+
+    def set_setting(self, path, value):
+        return genel.ayar_yaz(self.system.SystemData, path, value)
+
+    def run_code(self, code):
+        return genel.kod_calistir(self.system, None, code)
 
     def set_surface(self, surface, radius=None, thickness=None, material=None,
                     conic=None, comment=None):

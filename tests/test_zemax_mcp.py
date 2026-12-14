@@ -48,6 +48,23 @@ def test_zemax_mcp_mock(tmp_path):
                 af = await call("zemax_afokal_ayarla", afokal=True)
                 assert af["afocal_simdi"] is True
                 assert (await call("zemax_ozet"))["afocal"] is True
+                liste = await call("zemax_ayar_oku", yol="Aperture")
+                assert liste["ayarlar"]["AFocalImageSpace"] is True
+                yaz = await call("zemax_ayar_yaz", yol="Aperture.AFocalImageSpace",
+                                 deger="false")
+                assert yaz["once"] is True and yaz["simdi"] is False
+                yaz = await call("zemax_ayar_yaz", yol="Aperture.ApertureValue", deger="12.5")
+                assert yaz["simdi"] == 12.5
+                kod = await call("zemax_kod_calistir",
+                                 kod="a = system.SystemData.Aperture\n"
+                                     "print('EPD', a.ApertureValue)\nsonuc['x'] = 2 * 3")
+                assert "EPD 12.5" in kod["cikti"] and kod["sonuc"]["x"] == 6
+                for kotu in ("import os", "system.Save()", "open('a.txt')",
+                             "system.Close(False)", "system.SaveAs('x.zmx')"):
+                    r = await call("zemax_kod_calistir", kod=kotu)
+                    assert "çalıştırılmadı" in r["error"], kotu
+                hata_kod = await call("zemax_kod_calistir", kod="system.Yok.Bir")
+                assert "AttributeError" in hata_kod["error"]
                 kayit = await call("zemax_kopya_kaydet", ad="deneme 1")
                 assert kayit["saved"].endswith("deneme_1.zmx")
                 hata = await call("zemax_yuzey_degistir", yuzey=99, yaricap=5)
