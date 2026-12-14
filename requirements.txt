@@ -5,3 +5,6 @@ openai>=1.0        # OpenAI uyumlu şirket içi model sunucusu için istemci
 pyyaml
 pymupdf            # kütüphane: PDF okuma
 mcp                # kütüphane: Continue / OpenCode bağlantısı (MCP sunucusu)
+scipy              # analiz betikleri (Monte Carlo, tolerans)
+pandas             # analiz betikleri: tablo / Excel
+openpyxl           # analiz betikleri: Excel dosyası yazma
