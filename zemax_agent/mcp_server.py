@@ -49,7 +49,7 @@ Kurallar:
 - MTF'i zemax_mtf_analizi ile ölç; önce/sonra karşılaştır.
 - Kalıcı kayıt için zemax_kopya_kaydet kullan (açık dosyanın üstüne yazmaz)."""
 
-DEGISTIRENLER = {"set_surface", "set_variable", "insert_surface", "remove_surface",
+DEGISTIRENLER = {"set_afocal", "set_surface", "set_variable", "insert_surface", "remove_surface",
                  "build_merit_function", "add_operand", "optimize", "open_file"}
 
 
@@ -153,6 +153,13 @@ def sunucu_olustur(z: ZemaxBaglanti):
         return z.calistir("get_spot_rms")
 
     # ----------------------------------------------------------- değiştirme
+    @s.tool()
+    def zemax_afokal_ayarla(afokal: bool = True) -> str:
+        """System Explorer > Aperture > 'Afocal Image Space' kutusunu açar (afokal=true)
+        veya kapatır (afokal=false). Yalnızca bu ayarı değiştirir; yüzeylere dokunmaz.
+        Açıkken MTF cyc/mrad, spot açısal birimde hesaplanır. Kullanıcı istemeden çağırma."""
+        return z.calistir("set_afocal", afocal=afokal)
+
     @s.tool()
     def zemax_yuzey_degistir(yuzey: int, yaricap: float | None = None,
                              kalinlik: float | None = None, cam: str | None = None,

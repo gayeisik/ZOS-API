@@ -57,6 +57,7 @@ Kaydedin, `Ctrl+Shift+P` → **Reload Window**. Continue → dişli → **Tools*
 | zemax_kopya_kaydet, zemax_yedek_al | Kopya/yedek kaydeder | Automatic |
 | zemax_yuzey_degistir, zemax_degisken_yap, zemax_optimize, zemax_operand_ekle | Açık tasarımı değiştirir | Tercihinize bağlı (yedek otomatik alınıyor) |
 | zemax_yuzey_ekle, zemax_yuzey_sil | Yüzey ekler/siler | Ask First önerilir |
+| zemax_afokal_ayarla | Afocal Image Space kutusunu açar/kapatır | Ask First önerilir |
 | zemax_merit_kur | Mevcut merit fonksiyonunu **siler**, yenisini kurar | **Ask First** |
 | zemax_dosya_ac | Açık tasarımı kapatıp başka dosya açar | **Ask First** |
 

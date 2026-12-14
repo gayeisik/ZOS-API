@@ -28,6 +28,9 @@ _INT = {"type": "integer"}
 TOOL_SCHEMAS = [
     _fn("get_system_info", "Sistem özeti: birimler, afokal mi, açıklık, dalga boyları, "
         "fieldler, EFFL, WFNO, toplam uzunluk (TOTR), merit değeri."),
+    _fn("set_afocal", "Afocal Image Space ayarını açar (true) veya kapatır (false). "
+        "Açıkken MTF cyc/mrad, spot açısal birimde hesaplanır.",
+        {"afocal": {"type": "boolean"}}, ["afocal"]),
     _fn("get_prescription", "Lens Data Editor: her yüzeyin yarıçap, kalınlık, malzeme, "
         "konik, yarı çap ve hangi parametrelerin değişken olduğu."),
     _fn("set_surface", "Bir yüzeyin değerlerini değiştirir. Yalnızca verilen alanlar değişir.",

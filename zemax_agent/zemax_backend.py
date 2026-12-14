@@ -99,6 +99,13 @@ class ZemaxBackend:
         return bool(self.system.SystemData.Aperture.AFocalImageSpace)
 
     # ------------------------------------------------------------------- araçlar
+    def set_afocal(self, afocal: bool = True) -> dict:
+        """System Explorer > Aperture > Afocal Image Space kutusunu açar/kapatır."""
+        ap = self.system.SystemData.Aperture
+        once = bool(ap.AFocalImageSpace)
+        ap.AFocalImageSpace = bool(afocal)
+        return {"afocal_once": once, "afocal_simdi": self._is_afocal()}
+
     def open_file(self, path: str) -> dict:
         if not self.system.LoadFile(path, False):
             raise RuntimeError(f"Dosya açılamadı: {path}")

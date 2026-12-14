@@ -45,6 +45,9 @@ def test_zemax_mcp_mock(tmp_path):
                 assert abs((await call("zemax_ozet"))["EFFL"] - 40) < 1e-3
                 sonra = await call("zemax_mtf_analizi", etiket="sonra")
                 assert "vs_baseline" in sonra
+                af = await call("zemax_afokal_ayarla", afokal=True)
+                assert af["afocal_simdi"] is True
+                assert (await call("zemax_ozet"))["afocal"] is True
                 kayit = await call("zemax_kopya_kaydet", ad="deneme 1")
                 assert kayit["saved"].endswith("deneme_1.zmx")
                 hata = await call("zemax_yuzey_degistir", yuzey=99, yaricap=5)

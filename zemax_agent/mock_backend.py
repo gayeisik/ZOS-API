@@ -41,6 +41,7 @@ class MockBackend:
             _surf(math.inf, 0.0, comment="IMA"),
         ]
         self.epd = 10.0
+        self.afocal = False
         self.wavelengths = [0.486, 0.587, 0.656]
         self.fields_y = [0.0, 14.0, 20.0]
 
@@ -80,7 +81,7 @@ class MockBackend:
 
     def get_system_info(self):
         efl = self._efl()
-        return {"file": self.current_file, "units": "Millimeters", "afocal": False,
+        return {"file": self.current_file, "units": "Millimeters", "afocal": self.afocal,
                 "aperture_type": "EntrancePuptilDiameter", "aperture_value": self.epd,
                 "wavelengths_um": self.wavelengths, "field_type": "Angle",
                 "fields": [{"x": 0.0, "y": y} for y in self.fields_y],
@@ -98,6 +99,10 @@ class MockBackend:
                     d[k] = "Infinity"
             out.append(d)
         return {"surfaces": out}
+
+    def set_afocal(self, afocal=True):
+        once, self.afocal = self.afocal, bool(afocal)
+        return {"afocal_once": once, "afocal_simdi": self.afocal}
 
     def set_surface(self, surface, radius=None, thickness=None, material=None,
                     conic=None, comment=None):
