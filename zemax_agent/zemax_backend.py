@@ -110,6 +110,17 @@ class ZemaxBackend:
         self.current_file = path
         return {"saved": path}
 
+    def save_copy(self, path: str) -> dict:
+        """Açık tasarımın bir kopyasını kaydeder; açık dosya ve adı değişmez.
+        (SaveAs açık dosyanın adını da değiştirirdi; kullanıcı sonra Ctrl+S yapınca
+        kopyaya kaydederdi. Bu yüzden ajan ve Continue bağlantısı bunu kullanır.)"""
+        kopya = self.system.CopySystem()
+        try:
+            kopya.SaveAs(path)
+        finally:
+            kopya.Close(False)
+        return {"saved": path, "note": "Açık dosya değişmedi; kopyası kaydedildi."}
+
     def get_system_info(self) -> dict:
         sd = self.system.SystemData
         wls = sd.Wavelengths

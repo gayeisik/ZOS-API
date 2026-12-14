@@ -75,6 +75,9 @@ class MockBackend:
         self.current_file = path
         return {"saved": path, "note": "mock: dosya yazılmadı"}
 
+    def save_copy(self, path):
+        return {"saved": path, "note": "mock: dosya yazılmadı"}
+
     def get_system_info(self):
         efl = self._efl()
         return {"file": self.current_file, "units": "Millimeters", "afocal": False,

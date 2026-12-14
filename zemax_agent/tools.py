@@ -128,6 +128,6 @@ class ToolRunner:
     def t_save_design(self, name: str):
         name = re.sub(r"[^\w\-]", "_", name)[:60] or "tasarim"
         path = os.path.join(self.out_dir, f"{name}.zmx")
-        res = self.b.save_as(path)
+        res = self.b.save_copy(path)
         self.saved.append(path)
         return res
