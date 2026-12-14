@@ -69,12 +69,13 @@ def main(argv=None):
         haric += args.haric or []
         st = k.indeksle(args.klasorler, haric=tuple(haric))
         print(f"\nBitti. {st['toplam']} dosya ({st['yeni_veya_degisen']} yeni/değişen, "
+              f"{st['onbellekten']} önbellekten, "
               f"{st['atlanan']} atlandı), "
               f"{st['parca']} parça. Hata: {st['hata']}, uyarı: {st['uyari']}.")
         print(f"İndeks: {k.dir}")
         return
 
-    if not k.chunks:
+    if k.parca_sayisi() == 0:
         sys.exit("Kütüphane boş. Önce: python -m kutuphane indeksle <klasör>")
 
     if args.komut == "durum":

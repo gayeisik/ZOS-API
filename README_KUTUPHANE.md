@@ -91,6 +91,14 @@ Model şu üç aracı kullanır:
 python -m kutuphane sor "Cooke triplette alan eğriliği nasıl azaltılır?"
 ```
 
+## Eski sürümden geçiş (fihrist.pkl → fihrist.sqlite)
+
+Fihrist artık diskte bir veritabanı olarak tutuluyor: açılışı anlık, arama saniyenin
+yüzde biri kadar sürüyor, bellek kullanmıyor. Eski sürümle fihrist çıkardıysanız aynı
+`indeksle` komutunu bir kez daha çalıştırın: dosyalar **yeniden okunmaz**, önbellekten
+dönüştürülür; bitince eski `fihrist.pkl` silinir. Dönüştürme sırasında, `kutuphane_indeks`
+klasörünün şu anki boyutu kadar boş disk alanı gerekir.
+
 ## Sınırlar
 - Arama **kelime tabanlıdır**: Sorunuzda kitaptaki terimleri kullanın. Kitaplar
   İngilizceyse İngilizce terimlerle arama daha iyi sonuç verir (ör. "field curvature").

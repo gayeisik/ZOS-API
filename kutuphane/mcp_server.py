@@ -65,6 +65,9 @@ def sunucu_olustur(indeks_dir: str):
         """Şirket kütüphanesinde (kitaplar, raporlar, Zemax tasarımları) arama yapar.
         soru: aranacak konu, anahtar kelimelerle (Türkçe veya İngilizce).
         adet: kaç sonuç (1-15). tur: boş = hepsi, 'pdf' = belgeler, 'zmx' = tasarımlar."""
+        if k.parca_sayisi() == 0:
+            return ("Kütüphane boş. Kullanıcı önce terminalde "
+                    "'python -m kutuphane indeksle <klasör>' komutunu çalıştırmalı.")
         res = k.ara(soru, max(1, min(int(adet), 15)), tur or None)
         if not res:
             return "Kütüphanede ilgili sonuç bulunamadı. Farklı anahtar kelimelerle deneyin."

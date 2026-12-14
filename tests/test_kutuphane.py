@@ -118,6 +118,15 @@ def test_incremental_reindex(lib):
     k, st, src, tmp = lib
     st2 = Kutuphane(k.dir).indeksle([str(src)], log=lambda *_: None)
     assert st2["yeni_veya_degisen"] == 0 and st2["parca"] == st["parca"]
+    # bir dosya değişirse yalnızca o yeniden okunur, eski parçaları silinir
+    md = src / "Kitaplar" / "notlar.md"
+    md.write_text("Tolerans analizinde kompansatör olarak arka odak kullanılır.", encoding="utf-8")
+    os.utime(md, (md.stat().st_atime, md.stat().st_mtime + 10))
+    st3 = Kutuphane(k.dir).indeksle([str(src)], log=lambda *_: None)
+    assert st3["yeni_veya_degisen"] == 1 and st3["parca"] == st["parca"]
+    k3 = Kutuphane(k.dir)
+    assert k3.ara("kompansator")[0]["file"].endswith("notlar.md")
+    assert not k3.ara("monte carlo 500 deneme", tur="md")
 
 
 def test_zmx_parse(tmp_path):
@@ -175,4 +184,19 @@ def test_mc_files_skipped_and_cleaned(tmp_path):
     st = k.indeksle([str(src)], log=lambda *_: None)
     assert st["toplam"] == 1 and st["atlanan"] == 2
     assert len(os.listdir(k.cache_dir)) == 1
-    assert {os.path.basename(c["file"]) for c in k.chunks} == {"nominal.zmx"}
+    assert [os.path.basename(f) for f in k.dosya_listesi()] == ["nominal.zmx"]
+    assert all(r["file"].endswith("nominal.zmx") for r in k.ara("triplet"))
+
+
+def test_migration_from_old_pickle_uses_cache(lib):
+    """Eski sürüm: fihrist.pkl + önbellek var, SQLite yok -> dosyalar yeniden okunmadan dönüşür."""
+    k, st, src, tmp = lib
+    import shutil
+    eski = tmp / "eski_indeks"
+    shutil.copytree(os.path.join(k.dir, "onbellek"), eski / "onbellek")
+    (eski / "fihrist.pkl").write_bytes(b"eski")
+    k2 = Kutuphane(str(eski))
+    st2 = k2.indeksle([str(src)], log=lambda *_: None)
+    assert st2["yeni_veya_degisen"] == 0 and st2["onbellekten"] == 3
+    assert st2["parca"] == st["parca"] and not (eski / "fihrist.pkl").exists()
+    assert k2.ara("koma")[0]["page"] == 2
