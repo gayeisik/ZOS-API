@@ -53,15 +53,6 @@ sg_nv = sg_surf
 sg_tz = 1
 GOSUB NUM2STR
 sg_out$ = $LEFTSTRING(sg_fp$, SLEN(sg_fp$) - 4) + "_S" + sg_t$ + "_sag.csv"
-! Lens yolunda Turkce/ASCII disi harf varsa (or. "CAPLAR", "YUVARLANMIS"
-! icindeki c, s harfleri) ZPL dosyayi olusturamayabilir. O durumda dosya
-! Zemax veri klasorune (Belgeler\Zemax) yazilir.
-sg_bad = 0
-for sg_k, 1, SLEN(sg_fp$), 1
-    sg_code = ASCI($RIGHTSTRING($LEFTSTRING(sg_fp$, sg_k), 1))
-    if (sg_code < 32) | (sg_code > 126) then sg_bad = 1
-next
-if (sg_bad == 1) then sg_out$ = $DATAPATH() + "\S" + sg_t$ + "_sag.csv"
 
 ! Nokta sayisi: 0, adim, ..., < ymax ; ardindan ymax
 sg_nstep = INTE(sg_ymax / sg_step + 1.0E-9)
@@ -104,21 +95,21 @@ SUB NUM2STR
     FORMAT 20.8
     sg_t$ = $STR(sg_nv)
     LABEL 10
-    IF (SLEN(sg_t$) > 1) & (ASCI($LEFTSTRING(sg_t$, 1)) == 32) THEN sg_t$ = $RIGHTSTRING(sg_t$, SLEN(sg_t$) - 1)
-    IF (SLEN(sg_t$) > 1) & (ASCI($LEFTSTRING(sg_t$, 1)) == 32) THEN GOTO 10
+    IF ($LEFTSTRING(sg_t$, 1) $== " ") THEN sg_t$ = $RIGHTSTRING(sg_t$, SLEN(sg_t$) - 1)
+    IF ($LEFTSTRING(sg_t$, 1) $== " ") THEN GOTO 10
     ! Ondalik virgulu noktaya cevrilir (Zemax "0,065" -> Creo "0.065")
     sg_u$ = ""
     FOR sg_k, 1, SLEN(sg_t$), 1
         sg_c$ = $RIGHTSTRING($LEFTSTRING(sg_t$, sg_k), 1)
-        IF (ASCI(sg_c$) == 44) THEN sg_c$ = "."
+        IF (sg_c$ $== ",") THEN sg_c$ = "."
         sg_u$ = sg_u$ + sg_c$
     NEXT
     sg_t$ = sg_u$
     IF (sg_tz == 0) THEN GOTO 30
     LABEL 20
-    IF (SLEN(sg_t$) > 1) & (ASCI($RIGHTSTRING(sg_t$, 1)) == 48) THEN sg_t$ = $LEFTSTRING(sg_t$, SLEN(sg_t$) - 1)
-    IF (SLEN(sg_t$) > 1) & (ASCI($RIGHTSTRING(sg_t$, 1)) == 48) THEN GOTO 20
-    ! sondaki "." (46) atilir
-    IF (SLEN(sg_t$) > 1) & (ASCI($RIGHTSTRING(sg_t$, 1)) == 46) THEN sg_t$ = $LEFTSTRING(sg_t$, SLEN(sg_t$) - 1)
+    IF ($RIGHTSTRING(sg_t$, 1) $== "0") THEN sg_t$ = $LEFTSTRING(sg_t$, SLEN(sg_t$) - 1)
+    IF ($RIGHTSTRING(sg_t$, 1) $== "0") THEN GOTO 20
+    ! sondaki "." atilir
+    IF ($RIGHTSTRING(sg_t$, 1) $== ".") THEN sg_t$ = $LEFTSTRING(sg_t$, SLEN(sg_t$) - 1)
     LABEL 30
 RETURN
