@@ -21,7 +21,7 @@
 !   sutun ayirici virguldur.
 !
 ! CIKTI
-!   Lens dosyasiyla ayni klasore:  <lens adi>_S<yuzey>_sag.csv
+!   Lens dosyasiyla ayni klasore:  S<yuzey>_sag.csv
 !
 ! KURULUM
 !   Bu dosyayi OpticStudio'nun Macros klasorune kopyalayin
@@ -31,6 +31,11 @@
 INPUT "Surface number:", sg_surf
 INPUT "Y step size (lens units):", sg_step
 INPUT "Max Y (0 = semi-diameter):", sg_ymax
+
+! Klasor: bos ("") birakilirsa lens dosyasinin klasoru kullanilir.
+! Lens klasorunde Turkce harf varsa veya dosya cikmazsa buraya
+! sonu "\" ile biten bir klasor yazin, or. "C:\Temp\"
+sg_dir$ = ""
 
 sg_nsurf = NSUR()
 IF (sg_surf < 1) | (sg_surf > sg_nsurf)
@@ -52,7 +57,16 @@ sg_fp$ = $FILEPATH()
 sg_nv = sg_surf
 sg_tz = 1
 GOSUB NUM2STR
-sg_out$ = $LEFTSTRING(sg_fp$, SLEN(sg_fp$) - 4) + "_S" + sg_t$ + "_sag.csv"
+! Dosya adi Turkce harf icermesin diye lens adi kullanilmaz;
+! dosya lens dosyasinin klasorune "S<yuzey>_sag.csv" adiyla yazilir.
+sg_dirlen = 0
+for sg_k, 1, SLEN(sg_fp$), 1
+    if ($RIGHTSTRING($LEFTSTRING(sg_fp$, sg_k), 1) $== "\") then sg_dirlen = sg_k
+next
+sg_folder$ = $LEFTSTRING(sg_fp$, sg_dirlen)
+if (SLEN(sg_dir$) > 0) then sg_folder$ = sg_dir$
+sg_out$ = sg_folder$ + "S" + sg_t$ + "_sag.csv"
+print "CSV yaziliyor: ", sg_out$
 
 ! Nokta sayisi: 0, adim, ..., < ymax ; ardindan ymax
 sg_nstep = INTE(sg_ymax / sg_step + 1.0E-9)

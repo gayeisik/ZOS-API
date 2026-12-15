@@ -1,20 +1,36 @@
 !!!!!!!!!!!!CSV output for Creo (zone table)!!!!!!!!!!!!
 !
 ! DoeSag_v2.zpl'nin EN SONUNA (!!!End!!! satirinin altina) yapistirin.
+! Not: ZPL'de yorum (!) satirin basinda olmali; kod satirinin sonuna yazilamaz.
 ! Text Viewer'daki zone tablosunu Creo icin CSV olarak yazar:
 !     ZONE, ZONE RADIUS, SAG INNER RADIUS, SAG OUTER RADIUS
 ! Degerler 6 ondalikla, ondalik ayirici NOKTA, sutun ayirici VIRGUL.
 ! Satirlar Text Viewer'daki ile ayni: 1..zone_num ve son satir
 ! (zone_num+1, yari cap, son zone dis sag'i, kenar total sag'i).
-! Dosya lens dosyasinin yanina yazilir:  <lens adi>_S<yuzey>_DOE_zones.csv
+! Dosya lens dosyasinin yanina yazilir:  S<yuzey>_DOE_zones.csv
 
-csv_header = 1          ! 1: baslik satirini yaz, 0: yazma
+! Baslik satiri: 1 = yaz, 0 = yazma
+csv_header = 1
+
+! Klasor: bos ("") birakilirsa lens dosyasinin klasoru kullanilir.
+! Lens klasorunde Turkce harf varsa veya dosya cikmazsa buraya
+! sonu "\" ile biten bir klasor yazin, or. "C:\Temp\"
+csv_dir$ = ""
 
 csv_fp$ = $FILEPATH()
 csv_v = surf_number
 csv_int = 1
 gosub CSVNUM
-csv_out$ = $LEFTSTRING(csv_fp$, SLEN(csv_fp$) - 4) + "_S" + csv_t$ + "_DOE_zones.csv"
+! Dosya adi Turkce harf icermesin diye lens adi kullanilmaz;
+! dosya lens dosyasinin klasorune "S<yuzey>_DOE_zones.csv" adiyla yazilir.
+csv_dirlen = 0
+for csv_k, 1, SLEN(csv_fp$), 1
+    if ($RIGHTSTRING($LEFTSTRING(csv_fp$, csv_k), 1) $== "\") then csv_dirlen = csv_k
+next
+csv_folder$ = $LEFTSTRING(csv_fp$, csv_dirlen)
+if (SLEN(csv_dir$) > 0) then csv_folder$ = csv_dir$
+csv_out$ = csv_folder$ + "S" + csv_t$ + "_DOE_zones.csv"
+print "CSV yaziliyor: ", csv_out$
 
 output csv_out$
 if (csv_header == 1) then print "ZONE,ZONE RADIUS,SAG INNER RADIUS,SAG OUTER RADIUS"
