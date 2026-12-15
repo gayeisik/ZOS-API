@@ -53,6 +53,15 @@ sg_nv = sg_surf
 sg_tz = 1
 GOSUB NUM2STR
 sg_out$ = $LEFTSTRING(sg_fp$, SLEN(sg_fp$) - 4) + "_S" + sg_t$ + "_sag.csv"
+! Lens yolunda Turkce/ASCII disi harf varsa (or. "CAPLAR", "YUVARLANMIS"
+! icindeki c, s harfleri) ZPL dosyayi olusturamayabilir. O durumda dosya
+! Zemax veri klasorune (Belgeler\Zemax) yazilir.
+sg_bad = 0
+for sg_k, 1, SLEN(sg_fp$), 1
+    sg_code = ASCI($RIGHTSTRING($LEFTSTRING(sg_fp$, sg_k), 1))
+    if (sg_code < 32) | (sg_code > 126) then sg_bad = 1
+next
+if (sg_bad == 1) then sg_out$ = $DATAPATH() + "\S" + sg_t$ + "_sag.csv"
 
 ! Nokta sayisi: 0, adim, ..., < ymax ; ardindan ymax
 sg_nstep = INTE(sg_ymax / sg_step + 1.0E-9)

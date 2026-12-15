@@ -15,6 +15,15 @@ csv_v = surf_number
 csv_int = 1
 gosub CSVNUM
 csv_out$ = $LEFTSTRING(csv_fp$, SLEN(csv_fp$) - 4) + "_S" + csv_t$ + "_DOE_zones.csv"
+! Lens yolunda Turkce/ASCII disi harf varsa (or. "CAPLAR", "YUVARLANMIS"
+! icindeki c, s harfleri) ZPL dosyayi olusturamayabilir. O durumda dosya
+! Zemax veri klasorune (Belgeler\Zemax) yazilir.
+csv_bad = 0
+for csv_k, 1, SLEN(csv_fp$), 1
+    csv_code = ASCI($RIGHTSTRING($LEFTSTRING(csv_fp$, csv_k), 1))
+    if (csv_code < 32) | (csv_code > 126) then csv_bad = 1
+next
+if (csv_bad == 1) then csv_out$ = $DATAPATH() + "\S" + csv_t$ + "_DOE_zones.csv"
 
 output csv_out$
 if (csv_header == 1) then print "ZONE,ZONE RADIUS,SAG INNER RADIUS,SAG OUTER RADIUS"
