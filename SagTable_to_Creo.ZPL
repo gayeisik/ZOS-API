@@ -17,6 +17,8 @@
 !         (orn. adim 8, yari cap 81 -> 0, 8, ..., 80, 81)
 !   En buyuk Y icin 0 girilirse yuzeyin yari capi (Semi-Diameter) kullanilir.
 !   Birim lens birimidir (genelde mm). Sag 8 ondalikla yazilir.
+!   Ondalik ayirici, Windows/Zemax ayari virgul olsa da noktaya cevrilir;
+!   sutun ayirici virguldur.
 !
 ! CIKTI
 !   Lens dosyasiyla ayni klasore:  <lens adi>_S<yuzey>_sag.csv
@@ -85,7 +87,8 @@ PRINT "Yazildi      : ", OUT$
 END
 
 ! ----------------------------------------------------------------------------
-! NV sayisini T$ metnine cevirir (8 ondalik, bastaki bosluklar atilir).
+! NV sayisini T$ metnine cevirir (8 ondalik, bastaki bosluklar atilir,
+! ondalik ayirici her zaman nokta olur).
 ! TZ = 1 ise sondaki sifirlar ve ondalik ayirici da atilir (8.00000000 -> 8).
 ! ----------------------------------------------------------------------------
 SUB NUM2STR
@@ -94,12 +97,19 @@ SUB NUM2STR
     LABEL 10
     IF (SLEN(T$) > 1) & (ASCI($LEFTSTRING(T$, 1)) == 32) THEN T$ = $RIGHTSTRING(T$, SLEN(T$) - 1)
     IF (SLEN(T$) > 1) & (ASCI($LEFTSTRING(T$, 1)) == 32) THEN GOTO 10
+    ! Ondalik virgulu noktaya cevrilir (Zemax "0,065" -> Creo "0.065")
+    U$ = ""
+    FOR k, 1, SLEN(T$), 1
+        C$ = $RIGHTSTRING($LEFTSTRING(T$, k), 1)
+        IF (ASCI(C$) == 44) THEN C$ = "."
+        U$ = U$ + C$
+    NEXT
+    T$ = U$
     IF (TZ == 0) THEN GOTO 30
     LABEL 20
     IF (SLEN(T$) > 1) & (ASCI($RIGHTSTRING(T$, 1)) == 48) THEN T$ = $LEFTSTRING(T$, SLEN(T$) - 1)
     IF (SLEN(T$) > 1) & (ASCI($RIGHTSTRING(T$, 1)) == 48) THEN GOTO 20
-    ! sondaki "." (46) veya "," (44) atilir
+    ! sondaki "." (46) atilir
     IF (SLEN(T$) > 1) & (ASCI($RIGHTSTRING(T$, 1)) == 46) THEN T$ = $LEFTSTRING(T$, SLEN(T$) - 1)
-    IF (SLEN(T$) > 1) & (ASCI($RIGHTSTRING(T$, 1)) == 44) THEN T$ = $LEFTSTRING(T$, SLEN(T$) - 1)
     LABEL 30
 RETURN
