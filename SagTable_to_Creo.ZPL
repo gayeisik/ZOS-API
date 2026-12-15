@@ -28,62 +28,62 @@
 !   (Belgeler\Zemax\Macros), sonra Programming -> Macro List'ten calistirin.
 ! ============================================================================
 
-INPUT "Surface number:", surf
-INPUT "Y step size (lens units):", ystep
-INPUT "Max Y (0 = semi-diameter):", ymax
+INPUT "Surface number:", sg_surf
+INPUT "Y step size (lens units):", sg_step
+INPUT "Max Y (0 = semi-diameter):", sg_ymax
 
-nsurf = NSUR()
-IF (surf < 1) | (surf > nsurf)
-    PRINT "HATA: Yuzey numarasi 1 ile ", nsurf, " arasinda olmali."
+sg_nsurf = NSUR()
+IF (sg_surf < 1) | (sg_surf > sg_nsurf)
+    PRINT "HATA: Yuzey numarasi 1 ile ", sg_nsurf, " arasinda olmali."
     END
 ENDIF
-IF (ystep <= 0)
+IF (sg_step <= 0)
     PRINT "HATA: Adim sifirdan buyuk olmali."
     END
 ENDIF
-IF (ymax <= 0) THEN ymax = SDIA(surf)
-IF (ymax <= 0)
+IF (sg_ymax <= 0) THEN sg_ymax = SDIA(sg_surf)
+IF (sg_ymax <= 0)
     PRINT "HATA: Yuzeyin yari capi sifir; en buyuk Y'yi elle girin."
     END
 ENDIF
 
 ! Cikti dosyasi: lens yolu, uzanti (.zmx / .zos) atilarak
-FP$ = $FILEPATH()
-NV = surf
-TZ = 1
+sg_fp$ = $FILEPATH()
+sg_nv = sg_surf
+sg_tz = 1
 GOSUB NUM2STR
-OUT$ = $LEFTSTRING(FP$, SLEN(FP$) - 4) + "_S" + T$ + "_sag.csv"
+sg_out$ = $LEFTSTRING(sg_fp$, SLEN(sg_fp$) - 4) + "_S" + sg_t$ + "_sag.csv"
 
 ! Nokta sayisi: 0, adim, ..., < ymax ; ardindan ymax
-nstep = INTE(ymax / ystep + 1.0E-9)
-IF (ABSO(nstep * ystep - ymax) < 1.0E-9) THEN nstep = nstep - 1
+sg_nstep = INTE(sg_ymax / sg_step + 1.0E-9)
+IF (ABSO(sg_nstep * sg_step - sg_ymax) < 1.0E-9) THEN sg_nstep = sg_nstep - 1
 
-OUTPUT OUT$
-FOR i, 0, nstep + 1, 1
-    y = i * ystep
-    IF (i == nstep + 1) THEN y = ymax
-    s = SAGG(0, y, surf)
+OUTPUT sg_out$
+FOR sg_i, 0, sg_nstep + 1, 1
+    sg_y = sg_i * sg_step
+    IF (sg_i == sg_nstep + 1) THEN sg_y = sg_ymax
+    sg_sag = SAGG(0, sg_y, sg_surf)
 
-    NV = y
-    TZ = 1
+    sg_nv = sg_y
+    sg_tz = 1
     GOSUB NUM2STR
-    YS$ = T$
+    sg_ys$ = sg_t$
 
-    NV = s
-    TZ = 0
-    IF (ABSO(s) < 1.0E-12) THEN TZ = 1
+    sg_nv = sg_sag
+    sg_tz = 0
+    IF (ABSO(sg_sag) < 1.0E-12) THEN sg_tz = 1
     GOSUB NUM2STR
-    SS$ = T$
+    sg_ss$ = sg_t$
 
-    L$ = YS$ + "," + SS$
-    PRINT L$
+    sg_l$ = sg_ys$ + "," + sg_ss$
+    PRINT sg_l$
 NEXT
 OUTPUT SCREEN
 
-PRINT "Yuzey        : ", surf
-PRINT "Y araligi    : 0 .. ", ymax, "  adim ", ystep
-PRINT "Nokta sayisi : ", nstep + 2
-PRINT "Yazildi      : ", OUT$
+PRINT "Yuzey        : ", sg_surf
+PRINT "Y araligi    : 0 .. ", sg_ymax, "  adim ", sg_step
+PRINT "Nokta sayisi : ", sg_nstep + 2
+PRINT "Yazildi      : ", sg_out$
 END
 
 ! ----------------------------------------------------------------------------
@@ -93,23 +93,23 @@ END
 ! ----------------------------------------------------------------------------
 SUB NUM2STR
     FORMAT 20.8
-    T$ = $STR(NV)
+    sg_t$ = $STR(sg_nv)
     LABEL 10
-    IF (SLEN(T$) > 1) & (ASCI($LEFTSTRING(T$, 1)) == 32) THEN T$ = $RIGHTSTRING(T$, SLEN(T$) - 1)
-    IF (SLEN(T$) > 1) & (ASCI($LEFTSTRING(T$, 1)) == 32) THEN GOTO 10
+    IF (SLEN(sg_t$) > 1) & (ASCI($LEFTSTRING(sg_t$, 1)) == 32) THEN sg_t$ = $RIGHTSTRING(sg_t$, SLEN(sg_t$) - 1)
+    IF (SLEN(sg_t$) > 1) & (ASCI($LEFTSTRING(sg_t$, 1)) == 32) THEN GOTO 10
     ! Ondalik virgulu noktaya cevrilir (Zemax "0,065" -> Creo "0.065")
-    U$ = ""
-    FOR k, 1, SLEN(T$), 1
-        C$ = $RIGHTSTRING($LEFTSTRING(T$, k), 1)
-        IF (ASCI(C$) == 44) THEN C$ = "."
-        U$ = U$ + C$
+    sg_u$ = ""
+    FOR sg_k, 1, SLEN(sg_t$), 1
+        sg_c$ = $RIGHTSTRING($LEFTSTRING(sg_t$, sg_k), 1)
+        IF (ASCI(sg_c$) == 44) THEN sg_c$ = "."
+        sg_u$ = sg_u$ + sg_c$
     NEXT
-    T$ = U$
-    IF (TZ == 0) THEN GOTO 30
+    sg_t$ = sg_u$
+    IF (sg_tz == 0) THEN GOTO 30
     LABEL 20
-    IF (SLEN(T$) > 1) & (ASCI($RIGHTSTRING(T$, 1)) == 48) THEN T$ = $LEFTSTRING(T$, SLEN(T$) - 1)
-    IF (SLEN(T$) > 1) & (ASCI($RIGHTSTRING(T$, 1)) == 48) THEN GOTO 20
+    IF (SLEN(sg_t$) > 1) & (ASCI($RIGHTSTRING(sg_t$, 1)) == 48) THEN sg_t$ = $LEFTSTRING(sg_t$, SLEN(sg_t$) - 1)
+    IF (SLEN(sg_t$) > 1) & (ASCI($RIGHTSTRING(sg_t$, 1)) == 48) THEN GOTO 20
     ! sondaki "." (46) atilir
-    IF (SLEN(T$) > 1) & (ASCI($RIGHTSTRING(T$, 1)) == 46) THEN T$ = $LEFTSTRING(T$, SLEN(T$) - 1)
+    IF (SLEN(sg_t$) > 1) & (ASCI($RIGHTSTRING(sg_t$, 1)) == 46) THEN sg_t$ = $LEFTSTRING(sg_t$, SLEN(sg_t$) - 1)
     LABEL 30
 RETURN
