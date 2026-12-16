@@ -24,6 +24,10 @@ KULLANIM
   python Zemax_to_Creo_CSV.py --lens "C:\\lens.zmx" --mode sag --surface 1 --step 8
   python Zemax_to_Creo_CSV.py --lens "C:\\lens.zmx" --mode doe --surface 4 --step 0.1
 
+  OpticStudio zaten açıksa (lisans ikinci bir OpticStudio'ya izin vermeyebilir):
+  lensi OpticStudio'da açın, Programming -> Interactive Extension'a basın, sonra
+  python Zemax_to_Creo_CSV.py --extension
+
 GEREKSİNİM
   pip install pythonnet
 """
@@ -38,7 +42,9 @@ import sys
 # ----------------------------------------------------------------------------
 # ZOS-API bağlantısı (standalone)
 # ----------------------------------------------------------------------------
-def connect_standalone():
+def connect(extension=False):
+    """extension=False: OpticStudio arka planda yeni açılır (standalone).
+    extension=True : açık OpticStudio'ya bağlanır (Interactive Extension)."""
     import winreg
     import clr  # pythonnet
 
@@ -58,12 +64,29 @@ def connect_standalone():
     import ZOSAPI
 
     conn = ZOSAPI.ZOSAPI_Connection()
-    app = conn.CreateNewApplication()
-    if app is None:
-        raise RuntimeError("OpticStudio başlatılamadı.")
+    if extension:
+        app = conn.ConnectAsExtension(0)
+        if app is None:
+            raise RuntimeError(
+                "Açık OpticStudio'ya bağlanılamadı. OpticStudio'da Programming -> "
+                "Interactive Extension'a basıp bekleme penceresi açıkken tekrar çalıştırın.")
+    else:
+        app = conn.CreateNewApplication()
+        if app is None:
+            raise RuntimeError("OpticStudio başlatılamadı.")
     if not app.IsValidLicenseForAPI:
-        app.CloseApplication()
-        raise RuntimeError("Lisans ZOS-API kullanımına izin vermiyor: %s" % app.LicenseStatus)
+        status = str(app.LicenseStatus)
+        if not extension:
+            app.CloseApplication()
+        msg = "Lisans ZOS-API bağlantısına izin vermedi (%s)." % status
+        if not extension:
+            msg += ("\n  OpticStudio açıkken çoğu lisans ikinci bir (arka plan) OpticStudio"
+                    "\n  açmaya izin vermez. İki yol var:"
+                    "\n   1) OpticStudio'yu kapatıp betiği tekrar çalıştırın, ya da"
+                    "\n   2) Lens dosyasını OpticStudio'da açın, Programming -> Interactive"
+                    "\n      Extension'a basın ve betiği --extension ile çalıştırın:"
+                    "\n         python Zemax_to_Creo_CSV.py --extension")
+        raise RuntimeError(msg)
     return ZOSAPI, app
 
 
@@ -245,6 +268,8 @@ def pick_lens():
 def main():
     ap = argparse.ArgumentParser(description="Zemax -> Creo CSV (sag tablosu / DOE zone tablosu)")
     ap.add_argument("--lens")
+    ap.add_argument("--extension", action="store_true",
+                    help="açık OpticStudio'ya bağlan (Interactive Extension); açık lens kullanılır")
     ap.add_argument("--mode", choices=["sag", "doe"])
     ap.add_argument("--surface", type=int)
     ap.add_argument("--step", type=float)
@@ -253,10 +278,12 @@ def main():
     ap.add_argument("--no-header", action="store_true", help="DOE CSV'ye başlık yazma")
     args = ap.parse_args()
 
-    lens = args.lens or pick_lens()
-    if not lens:
-        return
-    lens = os.path.abspath(lens)
+    lens = None
+    if not args.extension:
+        lens = args.lens or pick_lens()
+        if not lens:
+            return
+        lens = os.path.abspath(lens)
 
     mode = args.mode
     if mode is None:
@@ -271,14 +298,19 @@ def main():
     if step <= 0:
         raise RuntimeError("Adım sıfırdan büyük olmalı.")
 
-    out_dir = args.out or os.path.dirname(lens)
-
-    print("OpticStudio açılıyor...")
-    ZOSAPI, app = connect_standalone()
+    if args.extension:
+        print("Açık OpticStudio'ya bağlanılıyor...")
+    else:
+        print("OpticStudio açılıyor...")
+    ZOSAPI, app = connect(args.extension)
     try:
         system = app.PrimarySystem
-        if not system.LoadFile(lens, False):
+        if args.extension:
+            lens = str(system.SystemFile)
+            print("Açık lens:", lens)
+        elif not system.LoadFile(lens, False):
             raise RuntimeError("Lens dosyası açılamadı: %s" % lens)
+        out_dir = args.out or os.path.dirname(lens) or os.getcwd()
         nsurf = system.LDE.NumberOfSurfaces
         if not 1 <= surf < nsurf:
             raise RuntimeError("Yüzey %d yok (1..%d)." % (surf, nsurf - 1))
@@ -305,7 +337,8 @@ def main():
             for z, r, a, b in rows:
                 print("  %3d  %12.6f  %12.6f  %12.6f" % (z, r, a, b))
     finally:
-        app.CloseApplication()
+        if not args.extension:
+            app.CloseApplication()
 
     print("Yazıldı:", out)
 
