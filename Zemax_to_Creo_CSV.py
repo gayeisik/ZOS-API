@@ -128,8 +128,10 @@ def read_doe_params(ZOSAPI, system, surf):
 # DOE hesabı (DoeSag_v2.zpl ile aynı)
 # ----------------------------------------------------------------------------
 def inte(x):
-    """ZPL INTE: tam kısım (sıfıra doğru keser)."""
-    return float(int(x))
+    """ZPL INTE: aşağı yuvarlar (floor). Negatif fazda -0.9 -> -1.
+    (Makro çıktısıyla karşılaştırıldığında ZPL INTE'nin sıfıra doğru
+    kesmediği, floor gibi davrandığı görüldü.)"""
+    return float(math.floor(x))
 
 
 def doe_zone_table(p, step):
