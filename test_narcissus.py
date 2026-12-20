@@ -122,15 +122,68 @@ def test_fpa_maps():
 
 
 # ----------------------------------------------------------------------------- sahte OpticStudio
-# Dosyalar JSON olarak yazilir: {"config": c, "ghost": s}. Config, sistem sicakligini
-# ve ghost yansitmasini degistirir; boylece configlerin sonuclari farkli olur.
+# Dosyalar JSON olarak yazilir: config, ghost yuzeyi, LDE yuzeyleri ve stop. Config, sistem
+# sicakligini ve ghost yansitmasini degistirir; boylece configlerin sonuclari farkli olur.
 MATS = ['', '', 'GERMANIUM', '', 'ZNSE', '', '']   # 0..6, goruntu = 6
 COATS = ['', '', 'AR.01', 'AR.01', 'AR.01', 'AR.01', '']
 
 
+class _Cell:
+    Solve = 'Fixed'
+
+    def MakeSolveFixed(self):
+        return True
+
+
 class _Srf:
-    def __init__(self, mat, coat):
-        self.Material, self.Coating, self.Type = mat, coat, 'Standard'
+    def __init__(self, mat, coat, t=10.0, comment='', tip='Standard'):
+        self.Material, self.Coating, self.Thickness, self.Comment = mat, coat, t, comment
+        self.Type = self.TypeName = tip
+        self.SemiDiameter = 5.0
+        for a in ('RadiusCell', 'ThicknessCell', 'ConicCell', 'MaterialCell', 'SemiDiameterCell'):
+            setattr(self, a, _Cell())
+
+    def GetSurfaceCell(self, col):
+        return types.SimpleNamespace(DoubleValue=0.0)
+
+    def kopya(self):
+        return _Srf(self.Material, self.Coating, self.Thickness, self.Comment, self.Type)
+
+    def veri(self):
+        return [self.Material, self.Coating, self.Thickness, self.Comment, self.Type]
+
+
+class _LDE:
+    def __init__(self, sistem):
+        self.sis, self.s, self.StopSurface = sistem, [], 1
+        self.aperture = False
+
+    @property
+    def NumberOfSurfaces(self):
+        return len(self.s)
+
+    def GetSurfaceAt(self, i):
+        return self.s[i]
+
+    def RemoveSurfacesAt(self, i, n):
+        del self.s[i:i + n]
+        if self.StopSurface >= i + n:
+            self.StopSurface -= n
+        return n
+
+    def RemoveSurfaceAt(self, i):
+        return self.RemoveSurfacesAt(i, 1)
+
+    def RunTool_MakeDoublePass(self, k):
+        # OpticStudio: k'da ayna, 1..k-1 ters sirayla eklenir, ardindan goruntu
+        ayna = self.s[k].kopya()
+        ayna.Material = 'MIRROR'
+        geri = [x.kopya() for x in reversed(self.s[1:k])]
+        self.s = self.s[:k] + [ayna] + geri + [self.s[-1]]
+        self.sis.ghost = k
+
+    def RunTool_ConvertSemiDiametersToCircularApertures(self):
+        self.aperture = True
 
 
 class _MCE:
@@ -157,8 +210,8 @@ class _MCE:
 class _Sys:
     def __init__(self, path=None, n_cfg=1):
         self.config, self.ghost = 1, None
-        self._s = [_Srf(m, c) for m, c in zip(MATS, COATS)]
-        self.LDE = types.SimpleNamespace(StopSurface=1, NumberOfSurfaces=len(MATS), GetSurfaceAt=lambda i: self._s[i])
+        self.LDE = _LDE(self)
+        self.LDE.s = [_Srf(m, c) for m, c in zip(MATS, COATS)]
         self.MCE = _MCE(self, n_cfg)
         fields = [types.SimpleNamespace(X=0.0, Y=y) for y in (0.0, 3.0, 5.0)]
         self.SystemData = types.SimpleNamespace(
@@ -175,12 +228,19 @@ class _Sys:
         self.SystemFile = path
         self.config, self.ghost = d.get('config', 1), d.get('ghost')
         self.MCE.NumberOfConfigurations = d.get('n_cfg', 1)
+        self.MCE.NumberOfOperands = 3 if self.MCE.NumberOfConfigurations > 1 else 1
+        if 'lde' in d:
+            self.LDE.s = [_Srf(*v) for v in d['lde']]
+            self.LDE.StopSurface = d['stop']
+            self.LDE.aperture = d.get('aperture', False)
         self.SystemData.Environment.Temperature = 10.0 + 10.0 * self.config
         return True
 
     def SaveAs(self, path):
         with open(path, 'w') as f:
-            json.dump({'config': self.config, 'n_cfg': int(self.MCE.NumberOfConfigurations)}, f)
+            json.dump({'config': self.config, 'n_cfg': int(self.MCE.NumberOfConfigurations), 'ghost': self.ghost,
+                       'lde': [x.veri() for x in self.LDE.s], 'stop': self.LDE.StopSurface,
+                       'aperture': self.LDE.aperture}, f)
         self.SystemFile = path
 
     def Close(self, save):
@@ -224,32 +284,94 @@ def _install(monkeypatch):
     return types.SimpleNamespace(
         Analysis=types.SimpleNamespace(AnalysisIDM=types.SimpleNamespace(VignettingDiagramSettings='VIG',
                                                                          YNIContributions='YNI')),
-        Editors=types.SimpleNamespace(LDE=types.SimpleNamespace(SurfaceType=types.SimpleNamespace(CoordinateBreak='CB'))))
+        Editors=types.SimpleNamespace(LDE=types.SimpleNamespace(
+            SurfaceType=types.SimpleNamespace(CoordinateBreak='CB'),
+            SurfaceColumn=types.SimpleNamespace(**{'Par%d' % k: k for k in range(1, 6)}))))
 
 
 def _ghostlar(klasor, n=4):
+    """Ghost Focus Generator ile elle uretilmis dosyalarin yerine gecer ('mevcut' akisi)."""
+    c = int(os.path.basename(klasor).split('_')[-1]) if 'Config_' in klasor else 1
     for s in range(2, 2 + n):
-        with open(os.path.join(klasor, 'GH0%05d.zmx' % (s * 1000)), 'w') as f:
-            json.dump({'config': int(os.path.basename(klasor).split('_')[-1]) if 'Config_' in klasor else 1,
-                       'ghost': s}, f)
+        with open(os.path.join(klasor, 'GH%03d000.zmx' % s), 'w') as f:
+            json.dump({'config': c, 'ghost': s}, f)
 
 
 def _ayar(**kw):
     a = dict(configler=None, govde=300.0, dedektor=80.0, ortam=300.0, kopyalariYenile=False, vigCfg=None,
              vigCfgGhost=None, grafikGoster=False, alanSayisi=11, isinYogunlugu=15, tepki=None, tauAtm=1.0,
-             bant=None)
+             bant=None, ghostKaynagi='otomatik', ghostKaplama='I.99', aperturCevir=True, kaplamaAta=None)
     a.update(kw)
     return a
 
 
+def _lens(tmp_path, ad='lens.zmx', n_cfg=1, lde=None, stop=1):
+    s = _Sys(n_cfg=n_cfg)
+    if lde is not None:
+        s.LDE.s = [_Srf(*v) for v in lde]
+        s.LDE.StopSurface = stop
+    s.MCE.NumberOfConfigurations = n_cfg
+    yol = str(tmp_path / ad)
+    s.SaveAs(yol)
+    return yol
+
+
+def test_hazirla_stop_dummy_cb(monkeypatch, tmp_path):
+    Z = _install(monkeypatch)
+    # 0 obje (dedektor), 1 dedektor penceresi, 2 hava, 3 soguk durak (stop), 4 Ge, 5 hava,
+    # 6 dummy (hava-hava), 7 etkisiz CB, 8 ZnSe, 9 hava, 10 goruntu
+    lde = [['', '', 2.0, 'FPA', 'Standard'], ['SILICON', 'AR', 1.0, 'pencere', 'Standard'],
+           ['', 'AR', 3.0, '', 'Standard'], ['', '', 5.0, 'cold stop', 'Standard'],
+           ['GERMANIUM', 'AR', 4.0, '', 'Standard'], ['', 'AR', 6.0, '', 'Standard'],
+           ['', '', 7.0, 'dummy', 'Standard'], ['', '', 0.5, '', 'CB'],
+           ['ZNSE', '', 4.0, '', 'Standard'], ['', 'AR', 20.0, '', 'Standard'], ['', '', 0.0, '', 'Standard']]
+    s = _Sys(_lens(tmp_path, lde=lde, stop=3))
+    islem = nc.hazirla(s, Z, kaplama_ata='AR', yaz=lambda *x: None)
+    mats = [x.Material for x in s.LDE.s]
+    assert mats == ['', '', 'GERMANIUM', '', 'ZNSE', '', '']
+    assert s.LDE.StopSurface == 1
+    assert s.LDE.s[0].Thickness == pytest.approx(2.0 + 1.0 + 3.0)    # dedektor-durak mesafesi korunur
+    assert s.LDE.s[3].Thickness == pytest.approx(6.0 + 7.0 + 0.5)    # dummy ve CB kalinliklari
+    assert s.LDE.s[4].Coating == 'AR'                                 # kaplamasiz yuzeye atama
+    assert any('2 yuzey silindi' in x for x in islem)
+
+
+def test_hazirla_errors(monkeypatch, tmp_path):
+    Z = _install(monkeypatch)
+    lde = [[m, c, 10.0, '', 'Standard'] for m, c in zip(MATS, COATS)]
+    lde[0][2] = 1e10
+    with pytest.raises(nc.NarcissusHata, match='sonsuz'):
+        nc.hazirla(_Sys(_lens(tmp_path, lde=lde)), Z, yaz=lambda *x: None)
+    lde[0][2] = 10.0
+    lde.insert(3, ['', '', 0.0, '', 'CB'])
+    s = _Sys(_lens(tmp_path, lde=lde))
+    s.LDE.s[3].GetSurfaceCell = lambda col: types.SimpleNamespace(DoubleValue=2.0)
+    with pytest.raises(nc.NarcissusHata, match='coordinate break'):
+        nc.hazirla(s, Z, yaz=lambda *x: None)
+
+
+def test_ghost_uret(monkeypatch, tmp_path):
+    Z = _install(monkeypatch)
+    hazir = _lens(tmp_path, 'hazir.zmx')
+    # eski ghost dosyalari silinir, baska dosyalara dokunulmaz
+    (tmp_path / 'GH009000.zmx').write_text('{}')
+    (tmp_path / 'not.txt').write_text('x')
+    yuzeyler = nc.ghost_uret(_App(None), Z, hazir, str(tmp_path), 'I.99', True, yaz=lambda *x: None)
+    assert yuzeyler == [2, 3, 4, 5]
+    assert not (tmp_path / 'GH009000.zmx').exists() and (tmp_path / 'not.txt').exists()
+    for k in yuzeyler:
+        d = json.loads((tmp_path / ('GH%03d000.zmx' % k)).read_text())
+        assert d['ghost'] == k and len(d['lde']) == 2 * k + 1 and d['aperture']
+        assert d['lde'][k][0] == 'MIRROR' and d['lde'][k][1] == 'I.99'
+        assert d['lde'][-2][2] == pytest.approx(-10.0)     # goruntu = dedektor duzlemi
+
+
 def test_single_config_both_versions(monkeypatch, tmp_path):
     Z = _install(monkeypatch)
-    lens = tmp_path / 'lens.zmx'
-    lens.write_text(json.dumps({'config': 1, 'n_cfg': 1}))
+    lens = _lens(tmp_path)
     _ghostlar(str(tmp_path))
-    sys0 = _Sys(str(lens))
+    sys0 = _Sys(lens)
     app = _App(sys0)
-    a = _ayar()
 
     r_b = nb.run_config(app, Z, sys0, 300, 80, 300, cikti_klasor=str(tmp_path))
     coef = nb.narc_coefficient_zpl(300, 80, 300, 3.0, 5.0)
@@ -261,47 +383,37 @@ def test_single_config_both_versions(monkeypatch, tmp_path):
     np.testing.assert_allclose(r_g['frac'][:, :, 0], 1.0)
     np.testing.assert_allclose(r_g['nitd'][:, 0], r_b['nitd'][:, 0], rtol=0.05)
 
-    pdf = nc.calistir(app, sys0, a, lambda s, h, d, t, k: nb.run_config(app, Z, s, h, d, t, cikti_klasor=k),
-                      'TEST', ['y'], 'rapor.pdf')
-    assert pdf and os.path.getsize(pdf) > 10000
-    assert os.path.dirname(pdf) == str(tmp_path / 'NARCISSUS')
+    # elle uretilmis ghost dosyalariyla ('mevcut'), iki surum birlikte
+    a = _ayar(ghostKaynagi='mevcut')
+    pdf = nc.calistir(app, Z, sys0, a, [nb.analiz_tanimi(app, Z, a), ng.analiz_tanimi(app, Z, a)],
+                      yaz=lambda *x: None)
+    assert set(pdf) == {'Birebir', 'Gelismis'}
+    for p in pdf.values():
+        assert p and os.path.getsize(p) > 10000 and os.path.dirname(p) == str(tmp_path / 'NARCISSUS')
 
 
 @pytest.mark.parametrize('surum', ['birebir', 'gelismis'])
-def test_multi_config_flow(monkeypatch, tmp_path, surum):
+def test_multi_config_auto_flow(monkeypatch, tmp_path, surum):
     Z = _install(monkeypatch)
-    lens = tmp_path / 'zoom.zmx'
-    lens.write_text(json.dumps({'config': 1, 'n_cfg': 3}))
-    sys0 = _Sys(str(lens), n_cfg=3)
+    sys0 = _Sys(_lens(tmp_path, 'zoom.zmx', n_cfg=3), n_cfg=3)
     app = _App(sys0)
     a = _ayar(govde='MCE', configler=[1, 3])
-    if surum == 'birebir':
-        def analiz(s, h, d, t, k):
-            return nb.run_config(app, Z, s, h, d, t, cikti_klasor=k)
-    else:
-        def analiz(s, h, d, t, k):
-            return ng.run_config(app, Z, s, h, d, t, 11, 15, out_dir=k)
-
-    # 1. calisma: kopyalar olusur, ghost yok -> rapor yok
-    assert nc.calistir(app, sys0, a, analiz, 'TEST', ['y'], 'rapor.pdf') is None
-    k1 = tmp_path / 'NARCISSUS' / 'Config_1'
-    k3 = tmp_path / 'NARCISSUS' / 'Config_3'
-    assert (k1 / 'zoom_C1.zmx').exists() and (k3 / 'zoom_C3.zmx').exists()
-    assert not (tmp_path / 'NARCISSUS' / 'Config_2').exists()
-    assert json.loads((k3 / 'zoom_C3.zmx').read_text()) == {'config': 3, 'n_cfg': 1}
-
-    # 2. calisma: yalnizca config 3'un ghostlari var
-    _ghostlar(str(k3))
-    pdf = nc.calistir(app, sys0, a, analiz, 'TEST', ['y'], 'rapor.pdf')
-    assert pdf and os.path.exists(pdf)
-
-    # 3. calisma: ikisi de var; govde sicakligi config'in sistem sicakligindan (MCE)
-    _ghostlar(str(k1))
+    tanim = (nb if surum == 'birebir' else ng).analiz_tanimi(app, Z, a)
     sonuclar = []
     orj = nc.rapor_yaz
     monkeypatch.setattr(nc, 'rapor_yaz', lambda s, *x, **y: (sonuclar.extend(s), orj(s, *x, **y))[1])
-    pdf = nc.calistir(app, sys0, a, analiz, 'TEST', ['y'], 'rapor.pdf')
+    pdf = nc.calistir(app, Z, sys0, a, [tanim], yaz=lambda *x: None)[tanim[0]]
+
+    k1 = tmp_path / 'NARCISSUS' / 'Config_1'
+    k3 = tmp_path / 'NARCISSUS' / 'Config_3'
+    assert not (tmp_path / 'NARCISSUS' / 'Config_2').exists()
+    for k, c in ((k1, 1), (k3, 3)):
+        assert json.loads((k / ('zoom_C%d.zmx' % c)).read_text())['n_cfg'] == 1
+        assert (k / ('zoom_C%d_NARC.zmx' % c)).exists()
+        assert sorted(x.name for x in k.glob('GH*.zmx')) == ['GH%03d000.zmx' % s for s in (2, 3, 4, 5)]
+        assert json.loads((k / 'GH003000.zmx').read_text())['config'] == c
     assert [r['config'] for r in sonuclar] == [1, 3]
+    assert sonuclar[0]['hazirlik']
     assert sonuclar[0]['temps'][0] == pytest.approx(293.15)
     assert sonuclar[1]['temps'][0] == pytest.approx(313.15)
     # config 3'te ghost yansitmasi 3 kat -> merkez NITD'ler farkli
@@ -310,16 +422,35 @@ def test_multi_config_flow(monkeypatch, tmp_path, surum):
     assert (k1 / ('NarcAnalysis Results.txt' if surum == 'birebir' else 'NarcAnalysis_nitd.csv')).exists()
 
 
+def test_existing_ghost_flow_skips_missing(monkeypatch, tmp_path):
+    Z = _install(monkeypatch)
+    sys0 = _Sys(_lens(tmp_path, 'zoom.zmx', n_cfg=2), n_cfg=2)
+    app = _App(sys0)
+    a = _ayar(ghostKaynagi='mevcut')
+    t = nb.analiz_tanimi(app, Z, a)
+    assert nc.calistir(app, Z, sys0, a, [t], yaz=lambda *x: None) == {'Birebir': None}
+    _ghostlar(str(tmp_path / 'NARCISSUS' / 'Config_2'))
+    pdf = nc.calistir(app, Z, sys0, a, [t], yaz=lambda *x: None)['Birebir']
+    assert pdf and os.path.exists(pdf)
+
+
 def test_config_error_does_not_stop_others(monkeypatch, tmp_path):
     Z = _install(monkeypatch)
-    lens = tmp_path / 'zoom.zmx'
-    lens.write_text(json.dumps({'config': 1, 'n_cfg': 2}))
-    sys0 = _Sys(str(lens), n_cfg=2)
+    sys0 = _Sys(_lens(tmp_path, 'zoom.zmx', n_cfg=2), n_cfg=2)
     app = _App(sys0)
     a = _ayar(govde=[300.0, 450.0])     # config 2: gecersiz govde sicakligi (birebir: 200-400 K)
-    nc.calistir(app, sys0, a, lambda *x: None, 'T', [], 'r.pdf')
-    for c in (1, 2):
-        _ghostlar(str(tmp_path / 'NARCISSUS' / ('Config_%d' % c)))
-    pdf = nc.calistir(app, sys0, a, lambda s, h, d, t, k: nb.run_config(app, Z, s, h, d, t, cikti_klasor=k),
-                      'T', [], 'r.pdf')
+    pdf = nc.calistir(app, Z, sys0, a, [nb.analiz_tanimi(app, Z, a)], yaz=lambda *x: None)['Birebir']
     assert pdf and os.path.exists(pdf)
+
+
+def test_gui_helpers():
+    import Narcissus_Arayuz as ui
+    assert ui.parse_configs('hepsi', 3) is None
+    assert ui.parse_configs('1, 3-4', 5) == [1, 3, 4]
+    with pytest.raises(ValueError):
+        ui.parse_configs('7', 3)
+    cfg = dict(ui.DEFAULTS, govde='290, 300', ortam_mce=True, bant='3 5', tepki='')
+    a = ui.build_ayar(cfg, 2)
+    assert a['govde'] == [290.0, 300.0] and a['ortam'] == 'MCE' and a['dedektor'] == 80.0
+    assert a['bant'] == (3.0, 5.0) and a['tepki'] is None and a['kaplamaAta'] is None
+    assert a['configler'] is None and a['ghostKaynagi'] == 'otomatik'

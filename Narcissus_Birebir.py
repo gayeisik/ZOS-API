@@ -15,9 +15,11 @@ Narcissus_Gelismis.py). Orijinalden sonucu degistirmeyen farklar:
 KISITLAR (orijinal macroyla ayni, her config icin gecerli):
  1) Lens dedektorden ortama dogru tasarlanmis olmali.  2) Soguk durak 1. yuzey.
  3) Coordinate break / dummy yuzey yok.  4) Donel simetri.
- 5) Tek yansimali ghost dosyalari (yuzey 2'den) Ghost Focus Generator ile
-    uretilmis olmali. Multi-config'te her config icin ayri ghost seti gerekir:
-    akis narcissus_ortak.py'nin basinda anlatiliyor.
+ 5) Tek yansimali ghost dosyalari (yuzey 2'den).
+    2, 3 ve 5 kodla saglanir (ghostKaynagi='otomatik'): config basina kopyada
+    stop oncesi yuzeyler, dummy ve etkisiz CB'ler silinir; ghost dosyalari
+    Make Double Pass ile uretilir. Ayrinti narcissus_ortak.py'nin basinda.
+    Arayuz: Narcissus_Arayuz.py.
  6) Dedektor spektral tepkisi sabit, atmosfer gecirgenligi 1, kaplamalar dalga
     boyundan bagimsiz, govde ve dedektor sabit sicaklikta.
 
@@ -42,6 +44,11 @@ import zos_common as zc
 ayar = dict(
     mod='standalone',        # 'standalone': dosyayi arka planda acar | 'extension': acik OpticStudio
     dosya=r'C:\Tasarimlar\IR_lens.zmx',   # sadece 'standalone' icin
+    ghostKaynagi='otomatik', # 'otomatik': tasarim hazirligi + ghost dosyalari kodla uretilir
+                             # 'mevcut'  : Ghost Focus Generator ile elle uretilmis dosyalar kullanilir
+    ghostKaplama='I.99',     # ghost yansitici kaplamasi (makaledeki ayar; I.99 = %1 yansitma)
+    aperturCevir=True,       # ghost dosyalarinda yari caplari dairesel aperture cevir (soguk donusu caplar sinirlar)
+    kaplamaAta=None,         # kaplamasiz lens yuzeylerine atanacak kaplama (ornek 'I.99'); None = atama, uyar
     configler=None,          # None = tum configler; ornek [1, 3] ya da 2
     govde=300.0,             # govde sicakligi [K]: sayi, config basina liste ya da 'MCE' (config'in sistem sicakligi)
     dedektor=80.0,           # dedektor sicakligi [K]: sayi ya da config basina liste
@@ -413,6 +420,13 @@ YONTEM = [
 ]
 
 
+def analiz_tanimi(app, Z, ayar):
+    """narcissus_ortak.calistir icin (ad, analiz, baslik, yontem, pdf_adi)."""
+    def analiz(s, h, d, a, klasor):
+        return run_config(app, Z, s, h, d, a, ayar['vigCfg'], ayar['vigCfgGhost'], ayar['grafikGoster'], klasor)
+    return ('Birebir', analiz, 'NARCISSUS ANALİZİ (BİREBİR)', YONTEM, 'Narcissus_Rapor_Birebir.pdf')
+
+
 def main():
     zc.stil_ayarla()
     app = zc.baglan(ayar['mod'], deneme_sayisi=3 if ayar['mod'] == 'extension' else 1)
@@ -423,11 +437,7 @@ def main():
             yol = ayar['dosya'].replace('"', '').strip()
             if not TheSystem.LoadFile(yol, False):
                 zc.hata_cik('Dosya acilamadi: %s' % yol)
-        def analiz(s, h, d, a, klasor):
-            return run_config(app, Z, s, h, d, a, ayar['vigCfg'], ayar['vigCfgGhost'], ayar['grafikGoster'], klasor)
-
-        nc.calistir(app, TheSystem, ayar, analiz, 'NARCISSUS ANALİZİ (BİREBİR)', YONTEM,
-                    'Narcissus_Rapor_Birebir.pdf')
+        nc.calistir(app, Z, TheSystem, ayar, [analiz_tanimi(app, Z, ayar)])
     finally:
         zc.kapat(app)
 

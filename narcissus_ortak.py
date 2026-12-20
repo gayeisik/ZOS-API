@@ -4,33 +4,38 @@ Narcissus_Birebir.py ve Narcissus_Gelismis.py'nin ortak kullandigi kodlar:
   * ZOS-API yardimcilari: batch ray trace (polarizasyonlu / polarizasyonsuz),
     analiz metin ciktisi, merit operand degeri
   * Lens dosyasini ana sisteme dokunmadan ayri sistem olarak acma
-  * Multi-config: her config icin tek config'lik kopya hazirlama ve ghost
-    dosyalarinin config klasorlerinde aranmasi
+  * Tasarim hazirligi (makaledeki kosullar) ve ghost dosyalarinin kodla uretimi
+  * Multi-config: her config icin tek config'lik kopya
   * Tum configlerin sonuclarini tek bir A4 PDF raporda toplama
 
-MULTI-CONFIG AKISI
-  ZOS-API'de Ghost Focus Generator yok; ghost dosyalarini OpticStudio'da elle
-  uretmek gerekir. Ayrica ghost dosyalari MCE'deki operandlarla uyumlu degil
-  (yuzey numaralari degisir), bu yuzden her config icin ayri ghost seti gerekir:
+AKIS (ayar['ghostKaynagi'] = 'otomatik', varsayilan)
+  Orijinal dosyaya dokunulmaz. Her config icin:
 
-    <lens klasoru>/NARCISSUS/Config_1/<lens>_C1.zmx   <- tek config'lik kopya
-                                     GH002000.zmx ...  <- bu kopyadan uretilen ghostlar
-    <lens klasoru>/NARCISSUS/Config_2/<lens>_C2.zmx
-                                     ...
+    <lens klasoru>/NARCISSUS/Config_c/<lens>_Cc.zmx       <- tek config'lik kopya
+                                     <lens>_Cc_NARC.zmx  <- hazirlanmis sistem (analiz bunun uzerinde)
+                                     GH002000.zmx ...    <- bu sistemden uretilen ghostlar
 
-  1. Script ilk calistiginda kopyalari olusturur ve ghost dosyasi olmayan
-     configleri listeler.
-  2. Her kopyayi OpticStudio'da acip Ghost Focus Generator'i (tek yansima,
-     yuzey 2'den, "Save Files" acik) calistirirsiniz; dosyalar kopyanin
-     klasorune kaydedilir.
-  3. Script tekrar calistirilir; ghost dosyasi olan her config analiz edilir ve
-     tek PDF rapor yazilir.
+  1. Tek config'lik kopya (MakeSingleConfiguration, MCE operandlari silinir).
+  2. hazirla(): solve/pickup'lar ve yari caplar fixed; LDE'deki stop'tan onceki
+     yuzeyler (dedektor penceresi, filtre vb.) silinir, obje kalinligina eklenir ->
+     stop = yuzey 1; etkisiz coordinate break ve dummy (iki tarafi hava) yuzeyler
+     silinir, kalinliklari onceki yuzeye eklenir; tilt/decenter varsa hata;
+     kaplamasiz yuzeyler uyarilir ya da istenen kaplama atanir.
+  3. ghost_uret(): ZOS-API'de Ghost Focus Generator olmadigi icin her yuzey
+     s = 2 .. goruntu-1 icin 'Make Double Pass' ile tek yansimali sistem kurulur
+     (s'de ayna + ghost reflector kaplamasi, donus yolunda 1..s-1 yuzeyleri,
+     goruntu dedektor duzleminde) ve GHsss000.zmx olarak kaydedilir.
+  4. Seçilen analiz(ler) her config icin calisir; analiz basina bir PDF.
 
-  Tek config'li lenslerde eskisi gibi: ghost dosyalari lens klasorunde aranir.
+  ayar['ghostKaynagi'] = 'mevcut': Ghost Focus Generator ile elle uretilmis
+  dosyalar kullanilir (dogrulama icin). Tek config'te lens klasorunde,
+  multi-config'te NARCISSUS/Config_c klasorlerinde (<lens>_Cc.zmx kopyasindan
+  uretilmis) aranir; olmayan configler atlanir.
 """
 
 import contextlib
 import datetime
+import math
 import os
 import re
 import tempfile
@@ -310,49 +315,350 @@ def sicaklik_coz(deger, i, system, ad_):
 
 
 # =============================================================================
-# ORTAK AKIS: config basina analiz + PDF rapor
+# TASARIM HAZIRLIGI (Narcissus.zpl'in istedigi bicime getirme)
 # =============================================================================
-def calistir(app, TheSystem, ayar, analiz, baslik, yontem, pdf_adi):
-    """analiz(sistem, T_govde, T_dedektor, T_ortam, cikti_klasoru) -> sonuc sozlugu.
-    Kopyalari hazirlar, ghost dosyasi olan her config'i analiz eder, PDF rapor yazar.
-    Donen: PDF yolu (analiz edilen config yoksa None)."""
+# Makaledeki kosullar: tasarim dedektorden ortama (ters), STOP = yuzey 1,
+# coordinate break ve dummy yuzey yok, donel simetrik, tek config, kaplamalar
+# atanmis. Asagidaki islemler TEK CONFIG'LIK KOPYADA yapilir; orijinale dokunulmaz.
+
+def _hava(mat):
+    return str(mat).strip().upper() in ('', 'AIR')
+
+
+def _ayna(mat):
+    return str(mat).strip().upper() == 'MIRROR'
+
+
+def dummy_mi(mat_onceki, mat):
+    """Narcissus.zpl'deki dummy tanimi: yuzeyin iki tarafi da hava
+    (once gelen yuzey hava ya da ayna, bu yuzey hava)."""
+    return (_hava(mat_onceki) or _ayna(mat_onceki)) and _hava(mat) and not _ayna(mat)
+
+
+def _solve_adi(cell):
+    try:
+        return zc.ad(cell.Solve)
+    except Exception:
+        return 'Fixed'
+
+
+def solve_sabitle(system):
+    """Radius / thickness / conic / material solve ve pickup'larini (degerleri koruyarak)
+    fixed yapar; yari caplari da fixed yapar. Yuzey silinince bozulacak pickup kalmaz,
+    yari caplar ghost dosyalarina nominal degerleriyle gecer."""
+    n = 0
+    for i in range(0, nsur(system) + 1):
+        srf = system.LDE.GetSurfaceAt(i)
+        for ad_ in ('RadiusCell', 'ThicknessCell', 'ConicCell', 'MaterialCell', 'SemiDiameterCell'):
+            try:
+                cell = getattr(srf, ad_)
+            except Exception:
+                continue
+            if _solve_adi(cell) not in ('Fixed', 'Variable') or ad_ == 'SemiDiameterCell':
+                try:
+                    if cell.MakeSolveFixed():
+                        n += 1
+                except Exception:
+                    pass
+    return n
+
+
+def _cb_parametreleri(srf, Z):
+    col = Z.Editors.LDE.SurfaceColumn
+    deger = []
+    for k in range(1, 6):   # Par1..Par5: decenter X, decenter Y, tilt X, tilt Y, tilt Z
+        try:
+            deger.append(float(srf.GetSurfaceCell(getattr(col, 'Par%d' % k)).DoubleValue))
+        except Exception:
+            deger.append(0.0)
+    return deger
+
+
+def _tilt_decenter_var(srf):
+    try:
+        td = srf.TiltDecenterData
+    except Exception:
+        return False
+    for ad_ in ('BeforeSurfaceDecenterX', 'BeforeSurfaceDecenterY', 'BeforeSurfaceTiltX', 'BeforeSurfaceTiltY',
+                'BeforeSurfaceTiltZ', 'AfterSurfaceDecenterX', 'AfterSurfaceDecenterY', 'AfterSurfaceTiltX',
+                'AfterSurfaceTiltY', 'AfterSurfaceTiltZ'):
+        try:
+            if abs(float(getattr(td, ad_))) > 1e-12:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+ASIMETRIK_TIPLER = ('TOROID', 'BICONIC', 'XY', 'ZERNIKE', 'FREEFORM', 'TILTED', 'IRREGULAR', 'GRID', 'CYLINDER',
+                    'ANAMORPH', 'CHEBYSHEV', 'SUPERCONIC', 'QTYPE')
+
+
+def _kalinlik_ekle(system, i, ek):
+    srf = system.LDE.GetSurfaceAt(i)
+    srf.Thickness = float(srf.Thickness) + ek
+
+
+def hazirla(system, Z, kaplama_ata=None, yaz=print):
+    """Sistemi Narcissus analizine hazirlar (yerinde). Donen: yapilanlarin listesi.
+    Duzeltilemeyen durumda NarcissusHata verir."""
+    LDE = system.LDE
+    islem = []
+    if int(system.MCE.NumberOfConfigurations) != 1:
+        raise NarcissusHata('Hazirlik tek config\'lik sistemde yapilir.')
+
+    n_fix = solve_sabitle(system)
+    islem.append('Solve/pickup\'lar ve yari caplar fixed yapildi (%d hucre).' % n_fix)
+
+    # 1) Durak = yuzey 1: dedektor ile soguk durak arasindaki yuzeyler silinir
+    t0 = float(LDE.GetSurfaceAt(0).Thickness)
+    if not math.isfinite(t0) or abs(t0) > 1e9:
+        raise NarcissusHata('Obje sonsuzda: tasarim dedektorden ortama (ters) degil gibi. Obje = dedektor olmali.')
+    stop = int(LDE.StopSurface)
+    if stop < 1:
+        raise NarcissusHata('Stop yuzeyi bulunamadi.')
+    if stop > 1:
+        silinen = []
+        ek = 0.0
+        for i in range(1, stop):
+            srf = LDE.GetSurfaceAt(i)
+            ek += float(srf.Thickness)
+            silinen.append('S%d %s%s' % (i, str(srf.Material).strip() or 'hava',
+                                         (' "%s"' % str(srf.Comment).strip()) if str(srf.Comment).strip() else ''))
+        LDE.RemoveSurfacesAt(1, stop - 1)
+        LDE.GetSurfaceAt(0).Thickness = t0 + ek
+        islem.append('Dedektor ile soguk durak arasindaki %d yuzey silindi (%s). Obje kalinligi %.4f -> %.4f '
+                     '(geometrik mesafe korundu).' % (stop - 1, ', '.join(silinen), t0, t0 + ek))
+        if int(LDE.StopSurface) != 1:
+            raise NarcissusHata('Silme sonrasi stop yuzeyi 1 olmadi (stop = %d).' % int(LDE.StopSurface))
+
+    # 2) Coordinate break'ler: degerleri sifirsa silinir, degilse donel simetri yok -> hata
+    cb_tip = Z.Editors.LDE.SurfaceType.CoordinateBreak
+    i = 1
+    while i < nsur(system):
+        srf = LDE.GetSurfaceAt(i)
+        if srf.Type == cb_tip:
+            p = _cb_parametreleri(srf, Z)
+            if any(abs(v) > 1e-12 for v in p):
+                raise NarcissusHata('Yuzey %d coordinate break tilt/decenter iceriyor (%s): tasarim donel simetrik '
+                                    'degil, silinemez.' % (i, ', '.join('%g' % v for v in p)))
+            t = float(srf.Thickness)
+            if i == 1:
+                raise NarcissusHata('Yuzey 1 (stop) coordinate break olamaz.')
+            _kalinlik_ekle(system, i - 1, t)
+            LDE.RemoveSurfaceAt(i)
+            islem.append('Etkisiz coordinate break silindi (eski yuzey %d, kalinligi %.4f onceki yuzeye eklendi).'
+                         % (i, t))
+            continue
+        if _tilt_decenter_var(srf):
+            raise NarcissusHata('Yuzey %d\'de tilt/decenter var: tasarim donel simetrik degil.' % i)
+        i += 1
+
+    # 3) Dummy yuzeyler (iki tarafi hava): kalinlik onceki yuzeye eklenir, yuzey silinir
+    i = 2
+    while i < nsur(system):
+        srf = LDE.GetSurfaceAt(i)
+        if dummy_mi(LDE.GetSurfaceAt(i - 1).Material, srf.Material):
+            t = float(srf.Thickness)
+            yorum = str(srf.Comment).strip()
+            _kalinlik_ekle(system, i - 1, t)
+            LDE.RemoveSurfaceAt(i)
+            islem.append('Dummy yuzey silindi (eski yuzey %d%s, kalinligi %.4f onceki yuzeye eklendi).'
+                         % (i, (' "%s"' % yorum) if yorum else '', t))
+            continue
+        i += 1
+
+    # 4) Donel simetri: asimetrik yuzey tipleri
+    for i in range(1, nsur(system)):
+        tip = str(LDE.GetSurfaceAt(i).TypeName).upper().replace(' ', '')
+        if any(a in tip for a in ASIMETRIK_TIPLER):
+            islem.append('UYARI: yuzey %d tipi "%s" donel simetrik olmayabilir.' % (i, LDE.GetSurfaceAt(i).TypeName))
+
+    # 5) Kaplamalar
+    kaplamasiz = [i for i in range(2, nsur(system)) if not str(LDE.GetSurfaceAt(i).Coating).strip()]
+    if kaplamasiz and kaplama_ata:
+        for i in kaplamasiz:
+            LDE.GetSurfaceAt(i).Coating = kaplama_ata
+        islem.append('Kaplamasiz yuzeylere "%s" atandi: %s' % (kaplama_ata, ', '.join('S%d' % i for i in kaplamasiz)))
+    elif kaplamasiz:
+        islem.append('UYARI: kaplamasiz yuzeyler (ciplak Fresnel gecirgenligi): %s'
+                     % ', '.join('S%d' % i for i in kaplamasiz))
+
+    try:
+        ft = zc.ad(system.SystemData.Fields.GetFieldType())
+        if 'Angle' in ft:
+            islem.append('UYARI: alan tipi "%s". Ters tasarimda alan genelde obje (dedektor) yuksekligidir.' % ft)
+    except Exception:
+        pass
+    islem.append('Hazir sistem: %d yuzey (goruntu = %d), ghost yuzeyleri 2..%d.'
+                 % (nsur(system) + 1, nsur(system), nsur(system) - 1))
+    for s in islem:
+        yaz('  ' + s)
+    return islem
+
+
+# =============================================================================
+# GHOST DOSYALARI (Ghost Focus Generator karsiligi: tek yansima)
+# =============================================================================
+def ghost_temizle(klasor):
+    """Klasordeki GHsss000/GHsssttt ghost dosyalarini siler (yalnizca bu ad kalibindakiler)."""
+    for a in os.listdir(klasor):
+        if GHOST_RE.match(a):
+            os.remove(os.path.join(klasor, a))
+
+
+def ghost_uret(app, Z, hazir_yol, klasor, kaplama='I.99', apertur=True, yaz=print):
+    """Hazir sistemden tek yansimali ghost dosyalari uretir: yuzey s = 2 .. goruntu-1 icin
+      1. s'den sonraki yuzeyler silinir,
+      2. OpticStudio 'Make Double Pass' araci s'de yansitir ve 1..s-1 yuzeylerini ters sirayla ekler,
+      3. yansitan yuzeye ghost reflector kaplamasi (makaledeki ayar: I.99 -> %1 yansitma) verilir,
+      4. son kalinlik -t0: goruntu duzlemi dedektor duzlemine gelir,
+      5. istenirse yari caplar (nominal degerler) dairesel aperture cevrilir; donus yolundaki
+         soguk durak ve lens caplari soguk donusu sinirlar (goruntu yuzeyi sinirlamaz),
+      6. GHsss000.zmx olarak kaydedilir (Ghost Focus Generator'in ad kalibi)."""
+    ghost_temizle(klasor)
+    with SistemAc(app, hazir_yol) as s0:
+        n_sur = nsur(s0)
+        t0 = float(s0.LDE.GetSurfaceAt(0).Thickness)
+    yuzeyler = list(range(2, n_sur))
+    for s in yuzeyler:
+        hedef = os.path.join(klasor, 'GH%03d000.zmx' % s)
+        with SistemAc(app, hazir_yol) as g:
+            LDE = g.LDE
+            fazla = nsur(g) - 1 - s
+            if fazla > 0:
+                LDE.RemoveSurfacesAt(s + 1, fazla)
+            LDE.RunTool_MakeDoublePass(s)
+            beklenen = 2 * s
+            if nsur(g) != beklenen:
+                raise NarcissusHata('Make Double Pass beklenmeyen yuzey sayisi verdi (yuzey %d: %d, beklenen %d).'
+                                    % (s, nsur(g), beklenen))
+            ayna = LDE.GetSurfaceAt(s)
+            if not _ayna(ayna.Material):
+                raise NarcissusHata('Make Double Pass sonrasi yuzey %d MIRROR degil (%s).' % (s, ayna.Material))
+            ayna.Coating = kaplama
+            son = LDE.GetSurfaceAt(nsur(g) - 1)
+            try:
+                son.ThicknessCell.MakeSolveFixed()
+            except Exception:
+                pass
+            son.Thickness = -t0
+            if apertur:
+                img = LDE.GetSurfaceAt(nsur(g))
+                try:
+                    img.SemiDiameterCell.MakeSolveFixed()
+                except Exception:
+                    pass
+                img.SemiDiameter = 1.0e4      # goruntu yuzeyi isinlari kesmesin
+                LDE.RunTool_ConvertSemiDiametersToCircularApertures()
+            g.SaveAs(hedef)
+    yaz('  %d ghost dosyasi uretildi (yuzey 2..%d, yansitici kaplama %s%s).'
+        % (len(yuzeyler), n_sur - 1, kaplama, ', dairesel aperturler' if apertur else ''))
+    return yuzeyler
+
+
+def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
+    """Her config icin: tek config'lik kopya -> hazirlik -> ghost dosyalari.
+    Donen: {c: (hazir_lens, klasor, hazirlik_satirlari)} ve hatalar [(c, mesaj)]."""
+    kok = os.path.splitext(os.path.basename(nominal))[0]
+    hazir, hatalar = {}, []
+    for c in configler:
+        klasor = zc.klasor_olustur(os.path.join(os.path.dirname(nominal), CIKTI_KLASOR, 'Config_%d' % c))
+        tek = os.path.join(klasor, '%s_C%d.zmx' % (kok, c))
+        narc = os.path.join(klasor, '%s_C%d_NARC.zmx' % (kok, c))
+        yaz('\n--- Config %d: hazirlik ---' % c)
+        try:
+            if n_cfg > 1:
+                _tek_config_kopya(app, nominal, c, tek)
+            else:
+                with SistemAc(app, nominal) as s:
+                    s.SaveAs(tek)
+            with SistemAc(app, tek) as s:
+                satirlar = hazirla(s, Z, ayar.get('kaplamaAta') or None, yaz)
+                s.SaveAs(narc)
+            ghost_uret(app, Z, narc, klasor, ayar.get('ghostKaplama') or 'I.99',
+                       bool(ayar.get('aperturCevir', True)), yaz)
+        except NarcissusHata as e:
+            yaz('Config %d hazirlanamadi: %s' % (c, e))
+            hatalar.append((c, str(e)))
+            continue
+        hazir[c] = (narc, klasor, satirlar)
+    return hazir, hatalar
+
+
+# =============================================================================
+# ORTAK AKIS: hazirlik + ghost + config basina analiz + PDF rapor
+# =============================================================================
+def calistir(app, Z, TheSystem, ayar, analizler, yaz=print):
+    """analizler: [(ad, analiz, baslik, yontem, pdf_adi), ...]
+       analiz(sistem, T_govde, T_dedektor, T_ortam, cikti_klasoru) -> sonuc sozlugu.
+    ayar['ghostKaynagi']:
+       'otomatik' : her config icin tek config'lik kopya, tasarim hazirligi ve ghost dosyalari
+                    kodla uretilir (varsayilan).
+       'mevcut'   : Ghost Focus Generator ile elle uretilmis dosyalar kullanilir (hazirlik yapilmaz;
+                    tek config'te lens klasoru, multi-config'te NARCISSUS/Config_c).
+    Donen: {ad: pdf_yolu ya da None}."""
     nominal = str(TheSystem.SystemFile)
     if not nominal or not os.path.isfile(nominal):
         zc.hata_cik('Lens dosyasi kayitli degil. Once dosyayi kaydedin.')
     n_cfg = int(TheSystem.MCE.NumberOfConfigurations)
     configler = config_listesi(n_cfg, ayar['configler'])
-    print('Lens: %s  (%d config, analiz edilecek: %s)' % (nominal, n_cfg, configler))
-    hazir = config_hazirla(app, nominal, n_cfg, configler, ayar.get('kopyalariYenile', False))
+    kaynak = ayar.get('ghostKaynagi', 'otomatik')
+    yaz('Lens: %s  (%d config, analiz edilecek: %s, ghost: %s)' % (nominal, n_cfg, configler, kaynak))
 
-    sonuclar, eksikler, hatalar = [], [], []
+    hatalar, eksikler = [], []
+    if kaynak == 'otomatik':
+        hazir, hatalar = otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz)
+    else:
+        h0 = config_hazirla(app, nominal, n_cfg, configler, ayar.get('kopyalariYenile', False), yaz)
+        hazir = {}
+        for c in configler:
+            if ghost_var_mi(h0[c][1]):
+                hazir[c] = (h0[c][0], h0[c][1], [])
+            else:
+                eksikler.append(c)
+        if eksikler:
+            for satir in eksik_talimati(eksikler, h0):
+                yaz(satir)
+
+    sonuclar = {a[0]: [] for a in analizler}
+    hata_ad = {a[0]: list(hatalar) for a in analizler}
     for i, c in enumerate(configler):
-        lens_yol, klasor = hazir[c]
-        if not ghost_var_mi(klasor):
-            eksikler.append(c)
+        if c not in hazir:
             continue
-        print('\n===== Config %d / %d =====' % (c, n_cfg))
-        ctx = contextlib.nullcontext(TheSystem) if n_cfg == 1 else SistemAc(app, lens_yol)
-        try:
-            with ctx as s:
-                h = sicaklik_coz(ayar['govde'], i, s, 'Govde')
-                d = sicaklik_coz(ayar['dedektor'], i, s, 'Dedektor')
-                a = sicaklik_coz(ayar['ortam'], i, s, 'Ortam')
-                r = analiz(s, h, d, a, klasor)
-        except NarcissusHata as e:
-            print('Config %d atlandi: %s' % (c, e))
-            hatalar.append((c, str(e)))
-            continue
-        r['config'] = c
-        sonuclar.append(r)
+        lens_yol, klasor, hazirlik = hazir[c]
+        ayni = kaynak != 'otomatik' and n_cfg == 1
+        for ad_, analiz, _b, _y, _p in analizler:
+            yaz('\n===== Config %d / %d : %s =====' % (c, n_cfg, ad_))
+            ctx = contextlib.nullcontext(TheSystem) if ayni else SistemAc(app, lens_yol)
+            try:
+                with ctx as s:
+                    h = sicaklik_coz(ayar['govde'], i, s, 'Govde')
+                    d = sicaklik_coz(ayar['dedektor'], i, s, 'Dedektor')
+                    a = sicaklik_coz(ayar['ortam'], i, s, 'Ortam')
+                    r = analiz(s, h, d, a, klasor)
+            except NarcissusHata as e:
+                yaz('Config %d atlandi: %s' % (c, e))
+                hata_ad[ad_].append((c, str(e)))
+                continue
+            r['config'] = c
+            r['hazirlik'] = hazirlik
+            sonuclar[ad_].append(r)
 
-    if eksikler:
-        for satir in eksik_talimati(eksikler, hazir):
-            print(satir)
-    if not sonuclar:
-        print('\nAnaliz edilen config yok; PDF rapor yazilmadi.')
-        return None
-    pdf = os.path.join(zc.klasor_olustur(os.path.join(os.path.dirname(nominal), CIKTI_KLASOR)), pdf_adi)
-    return rapor_yaz(sonuclar, pdf, baslik, nominal, yontem, eksikler, hatalar)
+    pdfler = {}
+    kok = zc.klasor_olustur(os.path.join(os.path.dirname(nominal), CIKTI_KLASOR))
+    for ad_, _a, baslik, yontem, pdf_adi in analizler:
+        if not sonuclar[ad_]:
+            yaz('\n%s: analiz edilen config yok; PDF rapor yazilmadi.' % ad_)
+            pdfler[ad_] = None
+            continue
+        ek = ['Ghost dosyalari: %s.' % ('kodla uretildi (Make Double Pass, tek yansima, yansitici kaplama %s%s)'
+                                         % (ayar.get('ghostKaplama') or 'I.99',
+                                            ', yari caplar dairesel aperture cevrildi' if ayar.get('aperturCevir', True)
+                                            else '') if kaynak == 'otomatik' else 'Ghost Focus Generator ile elle uretildi')]
+        pdfler[ad_] = rapor_yaz(sonuclar[ad_], os.path.join(kok, pdf_adi), baslik, nominal, list(yontem) + ek,
+                                eksikler, hata_ad[ad_])
+    return pdfler
 
 
 # =============================================================================
@@ -473,6 +779,8 @@ def rapor_yaz(sonuclar, pdf_yol, baslik, lens_yol, yontem_satirlari, eksikler=()
         h, d, a = r['temps']
         tablo = ['Sıcaklıklar: gövde %.2f K, dedektör %.2f K, ortam %.2f K' % (h, d, a)]
         tablo += list(r.get('notlar', []))
+        if r.get('hazirlik'):
+            tablo += ['', 'Tasarım hazırlığı:'] + ['  ' + x for x in r['hazirlik']]
         tablo += ['', 'Yüzey   YNI          i/ibar     maks NITD (K)   merkez NITD (K)', '-' * 66]
         for j, s in enumerate(S):
             yni = '%11.6f' % r['yni'][j] if r.get('yni') is not None else '%11s' % '-'

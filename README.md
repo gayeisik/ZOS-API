@@ -45,32 +45,46 @@ PDF rapor sayfaları).
 | `Resim_Kontrol.py` | `Zemax_Disa_Aktarma_Deneme.py`'nin kaydettiği ISO resim dosyalarının gerçek biçimini (dosya imzası) bulur, Pillow ile açmayı dener ve açabildiklerini PNG olarak yeniden kaydeder. | Gerekmez |
 | `Narcissus_Birebir.py` | Zemax örnek macrosu `Narcissus.zpl`'in birebir çevirisi (aynı formüller, sabitler, bant seçimi, grafikler, `NarcAnalysis Results.txt`). Soğutulmuş IR lenste Narcissus kaynaklı sıcaklık farkını (NITD) yüzey ve alan bazında hesaplar. Multi-config lenste her config için ayrı analiz yapar, tüm configleri tek A4 PDF raporda toplar. | Standalone veya Interactive Extension |
 | `Narcissus_Gelismis.py` | Aynı model, düzeltilmiş hali: soğuk dönüş oranı ışın izlenerek, geçirgenlik her alan ve ışın için polarizasyonlu izlemeyle, Planck integrali, alt-bant spektral hesap (dedektör tepkisi ve atmosfer geçirgenliği isteğe bağlı), YNIP. Multi-config ve PDF rapor aynı. | Standalone veya Interactive Extension |
-| `narcissus_ortak.py` | İki Narcissus scriptinin ortak modülü: batch ray trace, config başına tek config'lik kopya hazırlama, PDF rapor. | - |
+| `Narcissus_Arayuz.py` | İki Narcissus scriptini tek pencereden çalıştırır (tkinter): dosya ve config seçimi, sıcaklıklar, tasarım hazırlığı, ghost dosyası üretimi, sürüm (birebir / gelişmiş / ikisi), PDF rapor. | Standalone |
+| `narcissus_ortak.py` | İki Narcissus scriptinin ortak modülü: batch ray trace, config başına tek config'lik kopya, tasarım hazırlığı, ghost dosyalarının üretimi (Make Double Pass), PDF rapor. | - |
 | `test_narcissus.py` | Narcissus scriptlerinin OpticStudio gerektirmeyen testleri (sahte OpticStudio ile multi-config akışı dahil): `python -m pytest -q test_narcissus.py` | Gerekmez |
 
-## Narcissus analizi: hazırlık ve multi-config akışı
+## Narcissus analizi: hazırlık, ghost dosyaları ve multi-config akışı
 
-ZOS-API'de Ghost Focus Generator yok. Bu yüzden tek yansımalı ghost dosyaları
-OpticStudio'da elle üretilir. Ayrıca ghost dosyalarındaki yüzey numaraları
-MCE'deki operandlarla uyuşmaz, bu yüzden her config için ayrı bir ghost seti gerekir:
+En kolayı arayüz: `python Narcissus_Arayuz.py`. Scriptler tek başına da
+çalışır (`ayar` sözlüğü). Tasarım dedektörden ortama (ters) olmalı ve soğuk
+durak LDE'de stop olarak işaretli olmalı. Orijinal dosyaya dokunulmaz; her
+config için `NARCISSUS/Config_c/` altında şunlar yapılır:
 
-1. Scripti çalıştır (`ayar` sözlüğünde `dosya`, sıcaklıklar ve `configler`).
-   Tek config'li lenste ghost dosyaları lens klasöründe aranır (orijinal macro
-   gibi). Multi-config'te her config için `NARCISSUS/Config_c/<lens>_Cc.zmx`
-   kopyası oluşturulur ve ghost dosyası olmayan configler listelenir.
-2. Her kopyayı OpticStudio'da aç. Ghost Focus Generator'ı tek yansıma
-   (single bounce), yüzey 2'den başlayarak ve "Save Files" açık şekilde çalıştır.
-   Dosyalar (`GH002000.zmx`, …) kopyanın klasörüne kaydedilir.
-3. Scripti tekrar çalıştır. Ghost dosyası olan her config analiz edilir,
-   `NARCISSUS/Narcissus_Rapor_Birebir.pdf` (ya da `_Gelismis.pdf`) yazılır.
-   Raporda şunlar var: özet tablosu, config karşılaştırması (toplam NITD ve
-   yüzey başına maksimum katkı), her config için yüzey katkıları, toplam NITD,
-   FPA haritası, YNI ve i/ī tablosu.
+1. **Tek config'lik kopya** (`<lens>_Cc.zmx`): MakeSingleConfiguration.
+2. **Tasarım hazırlığı** (`<lens>_Cc_NARC.zmx`, makaledeki koşullar):
+   - solve/pickup'lar ve yarı çaplar fixed yapılır;
+   - stop'tan önceki yüzeyler (dedektör penceresi, filtre, …) silinir, kalınlıkları
+     obje mesafesine eklenir: soğuk durak = yüzey 1, geometrik mesafe korunur;
+   - etkisiz coordinate break'ler ve dummy yüzeyler (iki tarafı hava) silinir,
+     kalınlıkları önceki yüzeye eklenir;
+   - tilt/decenter varsa config durur (dönel simetri yok);
+   - kaplamasız yüzeyler uyarılır ya da istenen kaplama atanır.
+   Yapılanlar PDF'te config tablosunun altında listelenir.
+3. **Ghost dosyaları** (`GH002000.zmx`, …): ZOS-API'de Ghost Focus Generator
+   olmadığından her yüzey için OpticStudio'nun *Make Double Pass* aracıyla tek
+   yansımalı sistem kurulur: yüzeyde ayna + ghost reflector kaplaması (`I.99`,
+   makaledeki ayar), dönüş yolunda önceki yüzeyler, görüntü dedektör düzleminde.
+   İsteğe bağlı olarak nominal yarı çaplar dairesel apertüre çevrilir (dönüş
+   yolunda soğuk durak ve lens çapları soğuk dönüşü sınırlar).
+4. **Analiz** (birebir, gelişmiş ya da ikisi) ve `NARCISSUS/Narcissus_Rapor_Birebir.pdf`
+   / `_Gelismis.pdf`: özet tablosu, config karşılaştırması (toplam NITD ve yüzey
+   başına maksimum katkı), her config için yüzey katkıları, toplam NITD, FPA
+   haritası, YNI, i/ī ve hazırlık tablosu.
+
+`ghostKaynagi='mevcut'` seçilirse hazırlık yapılmaz ve Ghost Focus Generator ile
+elle üretilmiş dosyalar kullanılır (tek config'te lens klasöründe, multi-config'te
+`Config_c` klasörlerinde). Otomatik üretilen ghostları bir kez GFG dosyalarıyla
+karşılaştırmak için kullanışlıdır.
 
 Sıcaklıklar (`govde`, `dedektor`, `ortam`) üç şekilde verilebilir: tek sayı (K),
 config başına liste ya da `'MCE'` (o config'in sistem sıcaklığı; termal
-configler için). Tasarım değişirse ilgili `Config_c` klasörünü silip
-ghostları yeniden üret. Nominal dosya kopyadan yeniyse script uyarır.
+configler için).
 
 ## Ortak ZOS-API bağlantısı (`zos_common.py`)
 
