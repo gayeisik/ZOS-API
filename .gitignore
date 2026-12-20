@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
 Extender_Tasarim_Cikti/
+.pytest_cache/

@@ -43,6 +43,34 @@ PDF rapor sayfaları).
 | `Zemax_Disa_Aktarma_Deneme.py` | Deneme 2: ISO Element Drawing'i singlet olarak `ExportISODrawingImage` / `ExportISOXML` ile, Curvature'ı `ToFile` ile dosyaya kaydetmeyi dener; Sag Table'ın yüzey ve adım ayarı için ModifySettings anahtar kelimelerini arar ve doğrular. | Interactive Extension |
 | `Kompanzator_Adim_Strok.py` | Mekanik kompanzatör isterleri: **A** – ön dummy'yi tarayıp (Remove All Variables, arka dummy −1 pickup) tüm alanlarda MTFT/MTFS'in %5 düştüğü kaymayı (δ) bulur, adım = δ/2; **B** – tek COMP ile Monte Carlo (Skip Sensitivity, RMS Wavefront, Optimize All DLS) koşup kaydedilen MC dosyalarından kompanzatör hareketini okur, strok = (tolerans + termal) × (1 + pay); **C** – mekanikçiye not. Orijinal dosyaya dokunmaz, kopyada çalışır. Excel, PNG, PDF rapor. | Standalone veya Interactive Extension |
 | `Resim_Kontrol.py` | `Zemax_Disa_Aktarma_Deneme.py`'nin kaydettiği ISO resim dosyalarının gerçek biçimini (dosya imzası) bulur, Pillow ile açmayı dener ve açabildiklerini PNG olarak yeniden kaydeder. | Gerekmez |
+| `Narcissus_Birebir.py` | Zemax örnek macrosu `Narcissus.zpl`'in birebir çevirisi (aynı formüller, sabitler, bant seçimi, grafikler, `NarcAnalysis Results.txt`). Soğutulmuş IR lenste Narcissus kaynaklı sıcaklık farkını (NITD) yüzey ve alan bazında hesaplar. Multi-config lenste her config için ayrı analiz yapar, tüm configleri tek A4 PDF raporda toplar. | Standalone veya Interactive Extension |
+| `Narcissus_Gelismis.py` | Aynı model, düzeltilmiş hali: soğuk dönüş oranı ışın izlenerek, geçirgenlik her alan ve ışın için polarizasyonlu izlemeyle, Planck integrali, alt-bant spektral hesap (dedektör tepkisi ve atmosfer geçirgenliği isteğe bağlı), YNIP. Multi-config ve PDF rapor aynı. | Standalone veya Interactive Extension |
+| `narcissus_ortak.py` | İki Narcissus scriptinin ortak modülü: batch ray trace, config başına tek config'lik kopya hazırlama, PDF rapor. | - |
+| `test_narcissus.py` | Narcissus scriptlerinin OpticStudio gerektirmeyen testleri (sahte OpticStudio ile multi-config akışı dahil): `python -m pytest -q test_narcissus.py` | Gerekmez |
+
+## Narcissus analizi: hazırlık ve multi-config akışı
+
+ZOS-API'de Ghost Focus Generator yok. Bu yüzden tek yansımalı ghost dosyaları
+OpticStudio'da elle üretilir. Ayrıca ghost dosyalarındaki yüzey numaraları
+MCE'deki operandlarla uyuşmaz, bu yüzden her config için ayrı bir ghost seti gerekir:
+
+1. Scripti çalıştır (`ayar` sözlüğünde `dosya`, sıcaklıklar ve `configler`).
+   Tek config'li lenste ghost dosyaları lens klasöründe aranır (orijinal macro
+   gibi). Multi-config'te her config için `NARCISSUS/Config_c/<lens>_Cc.zmx`
+   kopyası oluşturulur ve ghost dosyası olmayan configler listelenir.
+2. Her kopyayı OpticStudio'da aç. Ghost Focus Generator'ı tek yansıma
+   (single bounce), yüzey 2'den başlayarak ve "Save Files" açık şekilde çalıştır.
+   Dosyalar (`GH002000.zmx`, …) kopyanın klasörüne kaydedilir.
+3. Scripti tekrar çalıştır. Ghost dosyası olan her config analiz edilir,
+   `NARCISSUS/Narcissus_Rapor_Birebir.pdf` (ya da `_Gelismis.pdf`) yazılır.
+   Raporda şunlar var: özet tablosu, config karşılaştırması (toplam NITD ve
+   yüzey başına maksimum katkı), her config için yüzey katkıları, toplam NITD,
+   FPA haritası, YNI ve i/ī tablosu.
+
+Sıcaklıklar (`govde`, `dedektor`, `ortam`) üç şekilde verilebilir: tek sayı (K),
+config başına liste ya da `'MCE'` (o config'in sistem sıcaklığı; termal
+configler için). Tasarım değişirse ilgili `Config_c` klasörünü silip
+ghostları yeniden üret. Nominal dosya kopyadan yeniyse script uyarır.
 
 ## Ortak ZOS-API bağlantısı (`zos_common.py`)
 
