@@ -145,6 +145,31 @@ def trace_unpol(system, Z, rays, to_surface):
         tool.Close()
 
 
+def trace_xy(system, Z, rays, to_surface):
+    """trace_unpol gibi; ayrica isinlarin to_surface uzerindeki x, y konumlarini dondurur.
+    Donen: (err, vig, x, y) dizileri."""
+    tool = system.Tools.OpenBatchRayTrace()
+    try:
+        data = tool.CreateNormUnpol(len(rays), Z.Tools.RayTrace.RaysType.Real, to_surface)
+        om = Z.Tools.RayTrace.OPDMode
+        opd = getattr(om, 'None_', None) or getattr(om, 'None')
+        for (w, hx, hy, px, py) in rays:
+            data.AddRay(int(w), float(hx), float(hy), float(px), float(py), opd)
+        tool.RunAndWaitForCompletion()
+        data.StartReadingResults()
+        n = len(rays)
+        err, vig = np.full(n, -1, dtype=int), np.zeros(n, dtype=int)
+        x, y = np.zeros(n), np.zeros(n)
+        for i in range(n):
+            r = _read_next(data, 14)
+            if not r[0]:
+                break
+            err[i], vig[i], x[i], y[i] = r[2], r[3], r[4], r[5]
+        return err, vig, x, y
+    finally:
+        tool.Close()
+
+
 def trace_pol_intensity(system, Z, rays, to_surface):
     """Polarizasyonsuz isik icin gecirgenlik: x ve y dogrusal polarizasyonla yapilan
     polarizasyonlu isin izlemesindeki yogunluklarin ortalamasi (OpticStudio'nun

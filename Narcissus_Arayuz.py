@@ -280,12 +280,33 @@ def apply_theme(root):
                     bordercolor=TH["border"], lightcolor=TH["accent2"], darkcolor=TH["accent"])
 
 
-class ColdHeader:
-    """Üst şerit: 'termal görüntü' üzerinde narcissus lekesi (iş sürerken belirginleşir)."""
+def _karistir(c1, c2, f):
+    """Iki #rrggbb rengi f oraninda karistirir (f=0 -> c1)."""
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(int(x + (y - x) * f) for x, y in zip(a, b))
 
-    def __init__(self, parent, height=92):
+
+def _elips(cx, cy, a, b, rot, n=16):
+    c, s = math.cos(rot), math.sin(rot)
+    out = []
+    for k in range(n):
+        t = 2 * math.pi * k / n
+        x, y = a * math.cos(t), b * math.sin(t)
+        out += [cx + x * c - y * s, cy + x * s + y * c]
+    return out
+
+
+class NergisHeader:
+    """Ust serit: gece, su kenarinda suya egilmis bir nergis ve sudaki dalgalanan yansimasi.
+    Narkissos suda kendi yansimasina bakarken nergise donusur; sogutulmus dedektor de
+    merceklerden kendi yansimasini gorur. Is surerken suda halkalar buyur."""
+
+    SU = "#0c2142"
+
+    def __init__(self, parent, height=150):
         self.h = height
-        self.c = tk.Canvas(parent, height=height, highlightthickness=0, bg="#050a14")
+        self.c = tk.Canvas(parent, height=height, highlightthickness=0, bg="#081128")
         self.c.pack(fill="x", side="top")
         self.t = 0.0
         self.boost = 0.0
@@ -297,43 +318,102 @@ class ColdHeader:
         self.target = 1.0 if busy else 0.0
 
     def tick(self):
-        self.t += 0.06
-        self.boost += (self.target - self.boost) * 0.08
+        self.t += 0.07
+        self.boost += (self.target - self.boost) * 0.06
         self.draw()
         self.c.after(70, self.tick)
+
+    # cicek: (tip, noktalar, renk, kalinlik); koordinatlar serit icinde
+    def sekiller(self):
+        W = self.h * 0.56
+        S = 1.45                                                                          # cicek olcegi
+        sw = 0.04 * math.sin(self.t * 0.6)                                                # hafif ruzgar
+        cx, cy = 128 + 3 * math.sin(self.t * 0.6), W - 30
+        sek = []
+        sek.append(("poly", [0, W - 5, 40, W - 11, 96, W - 8, 140, W, 0, W], "#13202c", 0))   # kiyi
+        for (x0, x1, y1) in ((50, 24, W - 58), (62, 96, W - 48), (57, 38, W - 40)):          # yapraklar
+            sek.append(("poly", [x0 - 3, W - 7, x1 + 5 * math.sin(self.t * 0.5 + x0), y1, x0 + 3, W - 7],
+                        "#2e6a35", 0))
+        sap = []
+        for k in range(9):                                                                # egik sap
+            f = k / 8
+            sap += [58 + (cx - 58) * f, (W - 7) + (cy - 14 - (W - 7)) * f - 40 * math.sin(math.pi * f) * (1 + sw)]
+        sek.append(("line", sap, "#3f7f3c", 3))
+        cy2 = cy - 14
+        egim = 0.55 + sw                                                                  # cicek suya bakar
+        for k in range(6):
+            a = 2 * math.pi * k / 6 + 0.3
+            ox, oy = 11 * S * math.cos(a), 11 * S * math.sin(a) * 0.55
+            px = cx + 8 + ox * math.cos(egim) - oy * math.sin(egim)
+            py = cy2 + ox * math.sin(egim) + oy * math.cos(egim)
+            sek.append(("poly", _elips(px, py, 10 * S, 4.6 * S, math.atan2(py - cy2, px - cx - 8)), "#f3ebc4", 0))
+        yon = (math.cos(egim + 0.9), math.sin(egim + 0.9))                                # tac (korona)
+        nx, ny = -yon[1], yon[0]
+        bx, by = cx + 8, cy2
+        mx, my = bx + 11 * S * yon[0], by + 11 * S * yon[1]
+        sek.append(("poly", [bx + 4 * S * nx, by + 4 * S * ny, mx + 7 * S * nx, my + 7 * S * ny,
+                             mx - 7 * S * nx, my - 7 * S * ny, bx - 4 * S * nx, by - 4 * S * ny], "#f2a51c", 0))
+        sek.append(("poly", _elips(mx, my, 7.5 * S, 3.2 * S, math.atan2(ny, nx)), "#e2741a", 0))
+        return sek, W
 
     def draw(self):
         c = self.c
         w = max(c.winfo_width(), 400)
         h = self.h
         c.delete("all")
-        # arka plan: sıcak sahne (ironbow) -> soğuk sağ taraf
-        n = 48
-        for k in range(n):
-            f = k / (n - 1)
-            r = int(90 * (1 - f) + 10 * f + 25 * math.sin(self.t * 0.5 + 6 * f) ** 2)
-            g = int(30 * (1 - f) + 22 * f)
-            b = int(40 * (1 - f) + 60 * f)
-            c.create_rectangle(w * k / n, 0, w * (k + 1) / n + 1, h, fill="#%02x%02x%02x" % (r, g, b), outline="")
-        # FPA görüntüsü: merkezde koyu narcissus lekesi
-        x0, y0, s = 14, 10, h - 20
-        steps = 14
-        derin = 0.55 + 0.35 * self.boost + 0.08 * math.sin(self.t * 1.3)
-        for k in range(steps, 0, -1):
-            f = k / steps
-            sic = 1 - derin * math.exp(-((1 - f) * 2.2) ** 2 / 0.9)
-            r = int(255 * min(1, 0.3 + 0.9 * sic))
-            g = int(255 * min(1, max(0, 1.3 * sic - 0.35)))
-            b = int(255 * max(0, 0.9 * sic - 0.55))
-            pad = (1 - f) * s / 2
-            c.create_oval(x0 + pad, y0 + pad, x0 + s - pad, y0 + s - pad, fill="#%02x%02x%02x" % (r, g, b),
+        sek, W = self.sekiller()
+        for k in range(16):                                                               # gok
+            f = k / 15
+            c.create_rectangle(0, W * k / 16, w, W * (k + 1) / 16 + 1, fill=_karistir("#060d22", "#1b3263", f),
+                               outline="")
+        for k in range(10):                                                               # su
+            f = k / 9
+            c.create_rectangle(0, W + (h - W) * k / 10, w, W + (h - W) * (k + 1) / 10 + 1,
+                               fill=_karistir("#17305c", "#050b1c", f), outline="")
+        for (sx, sy) in ((w * 0.42, 14), (w * 0.55, 30), (w * 0.68, 10), (w * 0.81, 36), (w * 0.93, 20),
+                         (w * 0.3, 40)):
+            p = 0.5 + 0.5 * math.sin(self.t * 1.7 + sx)                                  # yildizlar
+            c.create_oval(sx - 1, sy - 1, sx + 1 + p, sy + 1 + p, fill=_karistir("#5a6f9e", "#ffffff", p),
                           outline="")
-        c.create_rectangle(x0, y0, x0 + s, y0 + s, outline="#9fd8ff", width=2)
-        title = "NARCISSUS ANALİZİ"
-        sub = "tasarım hazırlığı  •  ghost dosyaları  •  NITD (birebir / gelişmiş)  •  multi-config  •  PDF rapor"
-        for dx, dy, col in ((2, 2, "#02060d"), (0, 0, "#eaf6ff")):
-            c.create_text(x0 + s + 22 + dx, 30 + dy, text=title, anchor="w", fill=col, font=("Segoe UI", 20, "bold"))
-        c.create_text(x0 + s + 24, 60, text=sub, anchor="w", fill="#a9d8ff", font=("Segoe UI", 10))
+        ax, ay = w - 70, W - 34                                                               # ay ve yansimasi
+        c.create_oval(ax - 11, ay - 11, ax + 11, ay + 11, fill="#e9eefc", outline="")
+        for k in range(5):
+            yy = 2 * W - ay + (k - 2) * 5
+            gen = 13 - 2 * abs(k - 2) + 3 * math.sin(self.t * 2 + k)
+            c.create_line(ax - gen, yy, ax + gen, yy, fill="#7f93c4", width=2)
+        A = 2.0 + 2.5 * self.boost                                                        # yansima
+        for tip, pts, renk, kal in sek:
+            yp = []
+            for i in range(0, len(pts), 2):
+                x, y = pts[i], pts[i + 1]
+                yr = 2 * W - y
+                yp += [x + A * math.sin(0.35 * yr - 2.2 * self.t), yr]
+            r = _karistir(renk, self.SU, 0.55)
+            if tip == "poly":
+                c.create_polygon(yp, fill=r, outline="", smooth=True)
+            else:
+                c.create_line(yp, fill=r, width=kal, smooth=True)
+        n_halka = 2 + int(3 * self.boost)                                                 # halkalar
+        for k in range(n_halka):
+            f = ((self.t * (0.25 + 0.35 * self.boost)) + k / n_halka) % 1.0
+            rx, ry = 10 + 70 * f, 2 + 9 * f
+            c.create_oval(150 - rx, W + 26 - ry, 150 + rx, W + 26 + ry,
+                          outline=_karistir("#9cc3ff", self.SU, f), width=1)
+        c.create_line(0, W, w, W, fill="#2a4a80")
+        for tip, pts, renk, kal in sek:                                                   # cicegin kendisi
+            if tip == "poly":
+                c.create_polygon(pts, fill=renk, outline="", smooth=True)
+            else:
+                c.create_line(pts, fill=renk, width=kal, smooth=True)
+        x0 = 230
+        for dx, dy, col in ((2, 2, "#02060d"), (0, 0, "#f4f0dc")):
+            c.create_text(x0 + dx, 34 + dy, text="NARCISSUS ANALİZİ", anchor="w", fill=col,
+                          font=("Segoe UI", 20, "bold"))
+        c.create_text(x0 + 2, 62, anchor="w", fill="#a9c8f0", font=("Segoe UI", 10),
+                      text="tasarım hazırlığı  •  ghost dosyaları  •  NITD (birebir / gelişmiş)  •  "
+                           "multi-config  •  PDF rapor")
+        c.create_text(x0 + 2, 112, anchor="w", fill="#7d95c2", font=("Segoe UI", 9, "italic"),
+                      text="Narkissos suda kendi yansımasına bakar; soğutulmuş dedektör de merceklerde kendini görür.")
 
 
 class App:
@@ -364,7 +444,7 @@ class App:
     # ---------------------------------------------------------------- layout
     def build(self):
         root = self.root
-        self.header = ColdHeader(root)
+        self.header = NergisHeader(root)
         tk.Frame(root, height=3, bg=TH["accent"]).pack(fill="x")
         main = ttk.Frame(root, padding=6)
         main.pack(fill="both", expand=True)
