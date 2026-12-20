@@ -412,8 +412,6 @@ class NergisHeader:
         c.create_text(x0 + 2, 62, anchor="w", fill="#a9c8f0", font=("Segoe UI", 10),
                       text="tasarım hazırlığı  •  ghost dosyaları  •  NITD (birebir / gelişmiş)  •  "
                            "multi-config  •  PDF rapor")
-        c.create_text(x0 + 2, 112, anchor="w", fill="#7d95c2", font=("Segoe UI", 9, "italic"),
-                      text="Narkissos suda kendi yansımasına bakar; soğutulmuş dedektör de merceklerde kendini görür.")
 
 
 class App:

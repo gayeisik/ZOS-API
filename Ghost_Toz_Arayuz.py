@@ -151,8 +151,6 @@ class GhostHeader:
         c.create_text(x0 + 2, 64, anchor="w", fill="#a9c8f0", font=("Segoe UI", 10),
                       text="çift yansıma ghost'ları  •  toz gölgesi ve izin verilen toz boyutu  •  multi-config  •  "
                            "PDF rapor")
-        c.create_text(x0 + 2, 92, anchor="w", fill="#7d95c2", font=("Segoe UI", 9, "italic"),
-                      text="Ghost: paraksiyel, eksen üzerinde (GFG gibi).  Toz: gerçek ışın izleme, en kötü alan.")
 
 
 class App:
