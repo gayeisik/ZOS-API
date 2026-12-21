@@ -136,8 +136,8 @@ class _Cell:
 
 
 class _Srf:
-    def __init__(self, mat, coat, t=10.0, comment='', tip='Standard'):
-        self.Material, self.Coating, self.Thickness, self.Comment = mat, coat, t, comment
+    def __init__(self, mat, coat, t=10.0, comment='', tip='Standard', r=100.0):
+        self.Material, self.Coating, self.Thickness, self.Comment, self.Radius = mat, coat, t, comment, r
         self.Type = self.TypeName = tip
         self.SemiDiameter = 5.0
         for a in ('RadiusCell', 'ThicknessCell', 'ConicCell', 'MaterialCell', 'SemiDiameterCell'):
@@ -147,10 +147,10 @@ class _Srf:
         return types.SimpleNamespace(DoubleValue=0.0)
 
     def kopya(self):
-        return _Srf(self.Material, self.Coating, self.Thickness, self.Comment, self.Type)
+        return _Srf(self.Material, self.Coating, self.Thickness, self.Comment, self.Type, self.Radius)
 
     def veri(self):
-        return [self.Material, self.Coating, self.Thickness, self.Comment, self.Type]
+        return [self.Material, self.Coating, self.Thickness, self.Comment, self.Type, self.Radius]
 
 
 class _LDE:
@@ -174,13 +174,10 @@ class _LDE:
     def RemoveSurfaceAt(self, i):
         return self.RemoveSurfacesAt(i, 1)
 
-    def RunTool_MakeDoublePass(self, k):
-        # OpticStudio: k'da ayna, 1..k-1 ters sirayla eklenir, ardindan goruntu
-        ayna = self.s[k].kopya()
-        ayna.Material = 'MIRROR'
-        geri = [x.kopya() for x in reversed(self.s[1:k])]
-        self.s = self.s[:k] + [ayna] + geri + [self.s[-1]]
-        self.sis.ghost = k
+    def CopySurfaces(self, frm, n, to):
+        kop = [x.kopya() for x in self.s[frm:frm + n]]
+        self.s = self.s[:to] + kop + self.s[to:]
+        return n
 
     def RunTool_ConvertSemiDiametersToCircularApertures(self):
         self.aperture = True
@@ -238,7 +235,8 @@ class _Sys:
 
     def SaveAs(self, path):
         with open(path, 'w') as f:
-            json.dump({'config': self.config, 'n_cfg': int(self.MCE.NumberOfConfigurations), 'ghost': self.ghost,
+            ghost = next((i for i, x in enumerate(self.LDE.s) if x.Material == 'MIRROR'), self.ghost)
+            json.dump({'config': self.config, 'n_cfg': int(self.MCE.NumberOfConfigurations), 'ghost': ghost,
                        'lde': [x.veri() for x in self.LDE.s], 'stop': self.LDE.StopSurface,
                        'aperture': self.LDE.aperture}, f)
         self.SystemFile = path
@@ -352,7 +350,8 @@ def test_hazirla_errors(monkeypatch, tmp_path):
 
 def test_ghost_uret(monkeypatch, tmp_path):
     Z = _install(monkeypatch)
-    hazir = _lens(tmp_path, 'hazir.zmx')
+    lde = [[m, c, float(k + 1), '', 'Standard'] for k, (m, c) in enumerate(zip(MATS, COATS))]
+    hazir = _lens(tmp_path, 'hazir.zmx', lde=lde)
     # eski ghost dosyalari silinir, baska dosyalara dokunulmaz
     (tmp_path / 'GH009000.zmx').write_text('{}')
     (tmp_path / 'not.txt').write_text('x')
@@ -363,7 +362,11 @@ def test_ghost_uret(monkeypatch, tmp_path):
         d = json.loads((tmp_path / ('GH%03d000.zmx' % k)).read_text())
         assert d['ghost'] == k and len(d['lde']) == 2 * k + 1 and d['aperture']
         assert d['lde'][k][0] == 'MIRROR' and d['lde'][k][1] == 'I.99'
-        assert d['lde'][-2][2] == pytest.approx(-10.0)     # goruntu = dedektor duzlemi
+        assert d['lde'][k][2] == pytest.approx(-k)          # ayna: -t(k-1)
+        for m in range(1, k):                               # Sm kopyasi: malzeme S(m-1), kalinlik -t(m-1)
+            kop = d['lde'][2 * k - m]
+            assert kop[0] == MATS[m - 1] and kop[2] == pytest.approx(-m)
+        assert d['lde'][-2][2] == pytest.approx(-1.0)      # goruntu = dedektor duzlemi (-t0)
 
 
 def test_single_config_both_versions(monkeypatch, tmp_path):

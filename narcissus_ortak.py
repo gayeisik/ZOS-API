@@ -22,7 +22,7 @@ AKIS (ayar['ghostKaynagi'] = 'otomatik', varsayilan)
      silinir, kalinliklari onceki yuzeye eklenir; tilt/decenter varsa hata;
      kaplamasiz yuzeyler uyarilir ya da istenen kaplama atanir.
   3. ghost_uret(): ZOS-API'de Ghost Focus Generator olmadigi icin her yuzey
-     s = 2 .. goruntu-1 icin 'Make Double Pass' ile tek yansimali sistem kurulur
+     s = 2 .. goruntu-1 icin tek yansimali sistem kodla kurulur
      (s'de ayna + ghost reflector kaplamasi, donus yolunda 1..s-1 yuzeyleri,
      goruntu dedektor duzleminde) ve GHsss000.zmx olarak kaydedilir.
   4. Seçilen analiz(ler) her config icin calisir; analiz basina bir PDF.
@@ -532,48 +532,73 @@ def ghost_temizle(klasor):
             os.remove(os.path.join(klasor, a))
 
 
+def _hucre_sabitle(srf, *adlar):
+    for ad_ in adlar:
+        try:
+            getattr(srf, ad_).MakeSolveFixed()
+        except Exception:
+            pass
+
+
+def tek_yansima_kur(LDE, s, mats, kalin):
+    """Yerinde: yuzey s'de yansiyan tek yansimali (single bounce) ghost sistemi.
+    mats[k], kalin[k]: hazir sistemin yuzey k malzemesi ve kalinligi (k = 0..s).
+      * s'den sonraki yuzeyler silinir (goruntu kalir),
+      * Ss MIRROR olur, kalinligi -t(s-1),
+      * Ss-1 .. S1 ters sirayla kopyalanir; Sk kopyasinin malzemesi S(k-1)'in malzemesi
+        (donus yonunde k'dan sonraki ortam), kalinligi -t(k-1). S1 kopyasinin kalinligi
+        -t0: goruntu = dedektor duzlemi.
+    Sonuc: 2s yuzey (goruntu = 2s)."""
+    fazla = int(LDE.NumberOfSurfaces) - 2 - s
+    if fazla > 0:
+        LDE.RemoveSurfacesAt(s + 1, fazla)
+    poz = s + 1                                  # goruntu yuzeyinin yeri; kopyalar onun onune eklenir
+    for k in range(s - 1, 0, -1):
+        kaynak = LDE.GetSurfaceAt(k)
+        r_kaynak = float(kaynak.Radius)
+        once = int(LDE.NumberOfSurfaces)
+        LDE.CopySurfaces(k, 1, poz)
+        yeni = LDE.GetSurfaceAt(poz)
+        ayni = (r_kaynak == float(yeni.Radius)) or (abs(r_kaynak - float(yeni.Radius)) <= 1e-9 * max(1.0, abs(r_kaynak)))
+        if int(LDE.NumberOfSurfaces) != once + 1 or not ayni:
+            raise NarcissusHata('Yuzey %d kopyalanamadi (CopySurfaces beklenen yere eklemedi).' % k)
+        _hucre_sabitle(yeni, 'ThicknessCell', 'MaterialCell')
+        yeni.Material = mats[k - 1]
+        yeni.Thickness = -kalin[k - 1]
+        poz += 1
+    ayna = LDE.GetSurfaceAt(s)
+    _hucre_sabitle(ayna, 'ThicknessCell', 'MaterialCell')
+    ayna.Material = 'MIRROR'
+    ayna.Thickness = -kalin[s - 1]
+    n = int(LDE.NumberOfSurfaces) - 1
+    if n != 2 * s or not _ayna(LDE.GetSurfaceAt(s).Material):
+        raise NarcissusHata('Ghost sistemi beklenen yapida degil (yuzey %d: goruntu %d, beklenen %d).' % (s, n, 2 * s))
+    return ayna
+
+
 def ghost_uret(app, Z, hazir_yol, klasor, kaplama='I.99', apertur=True, yaz=print):
     """Hazir sistemden tek yansimali ghost dosyalari uretir: yuzey s = 2 .. goruntu-1 icin
-      1. s'den sonraki yuzeyler silinir,
-      2. OpticStudio 'Make Double Pass' araci s'de yansitir ve 1..s-1 yuzeylerini ters sirayla ekler,
-      3. yansitan yuzeye ghost reflector kaplamasi (makaledeki ayar: I.99 -> %1 yansitma) verilir,
-      4. son kalinlik -t0: goruntu duzlemi dedektor duzlemine gelir,
-      5. istenirse yari caplar (nominal degerler) dairesel aperture cevrilir; donus yolundaki
+      1. tek_yansima_kur: Ss ayna, donus yolunda S(s-1)..S1 kopyalari, goruntu = dedektor duzlemi
+         (Ghost Focus Generator'in single bounce dosyasiyla ayni yapi),
+      2. yansitan yuzeye ghost reflector kaplamasi (makaledeki ayar: I.99 -> %1 yansitma) verilir,
+      3. istenirse yari caplar (nominal degerler) dairesel aperture cevrilir; donus yolundaki
          soguk durak ve lens caplari soguk donusu sinirlar (goruntu yuzeyi sinirlamaz),
-      6. GHsss000.zmx olarak kaydedilir (Ghost Focus Generator'in ad kalibi)."""
+      4. GHsss000.zmx olarak kaydedilir (Ghost Focus Generator'in ad kalibi)."""
     ghost_temizle(klasor)
     with SistemAc(app, hazir_yol) as s0:
         n_sur = nsur(s0)
-        t0 = float(s0.LDE.GetSurfaceAt(0).Thickness)
+        mats = [str(s0.LDE.GetSurfaceAt(k).Material).strip() for k in range(n_sur + 1)]
+        kalin = [float(s0.LDE.GetSurfaceAt(k).Thickness) for k in range(n_sur + 1)]
     yuzeyler = list(range(2, n_sur))
     for s in yuzeyler:
         hedef = os.path.join(klasor, 'GH%03d000.zmx' % s)
         with SistemAc(app, hazir_yol) as g:
             LDE = g.LDE
-            fazla = nsur(g) - 1 - s
-            if fazla > 0:
-                LDE.RemoveSurfacesAt(s + 1, fazla)
-            LDE.RunTool_MakeDoublePass(s)
-            beklenen = 2 * s
-            if nsur(g) != beklenen:
-                raise NarcissusHata('Make Double Pass beklenmeyen yuzey sayisi verdi (yuzey %d: %d, beklenen %d).'
-                                    % (s, nsur(g), beklenen))
-            ayna = LDE.GetSurfaceAt(s)
-            if not _ayna(ayna.Material):
-                raise NarcissusHata('Make Double Pass sonrasi yuzey %d MIRROR degil (%s).' % (s, ayna.Material))
+            ayna = tek_yansima_kur(LDE, s, mats, kalin)
             ayna.Coating = kaplama
-            son = LDE.GetSurfaceAt(nsur(g) - 1)
-            try:
-                son.ThicknessCell.MakeSolveFixed()
-            except Exception:
-                pass
-            son.Thickness = -t0
             if apertur:
                 img = LDE.GetSurfaceAt(nsur(g))
-                try:
-                    img.SemiDiameterCell.MakeSolveFixed()
-                except Exception:
-                    pass
+                _hucre_sabitle(img, 'SemiDiameterCell')
                 img.SemiDiameter = 1.0e4      # goruntu yuzeyi isinlari kesmesin
                 LDE.RunTool_ConvertSemiDiametersToCircularApertures()
             g.SaveAs(hedef)
@@ -677,7 +702,7 @@ def calistir(app, Z, TheSystem, ayar, analizler, yaz=print):
             yaz('\n%s: analiz edilen config yok; PDF rapor yazilmadi.' % ad_)
             pdfler[ad_] = None
             continue
-        ek = ['Ghost dosyalari: %s.' % ('kodla uretildi (Make Double Pass, tek yansima, yansitici kaplama %s%s)'
+        ek = ['Ghost dosyalari: %s.' % ('kodla uretildi (tek yansima, yansitici kaplama %s%s)'
                                          % (ayar.get('ghostKaplama') or 'I.99',
                                             ', yari caplar dairesel aperture cevrildi' if ayar.get('aperturCevir', True)
                                             else '') if kaynak == 'otomatik' else 'Ghost Focus Generator ile elle uretildi')]

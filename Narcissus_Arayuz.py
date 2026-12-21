@@ -20,8 +20,9 @@ NASIL ÇALIŞIR (her config için)
       stop = yüzey 1; etkisiz coordinate break'ler ve dummy yüzeyler (iki
       tarafı hava) silinir, kalınlıkları önceki yüzeye eklenir; tilt/decenter
       varsa durur; kaplamasız yüzeyler raporlanır (istenirse kaplama atanır).
-   3. Ghost dosyaları: her yüzey (2 .. son) için OpticStudio "Make Double Pass"
-      ile tek yansımalı ghost sistemi kurulur, yansıtıcıya ghost kaplaması
+   3. Ghost dosyaları: her yüzey (2 .. son) için tek yansımalı ghost sistemi
+      kodla kurulur (yüzey ayna, dönüş yolunda önceki yüzeyler ters sırayla,
+      görüntü = dedektör düzlemi), yansıtıcıya ghost kaplaması
       (makaledeki ayar I.99) verilir, GHsss000.zmx olarak kaydedilir.
       İstenirse Ghost Focus Generator ile elle üretilmiş dosyalar kullanılır.
    4. Seçilen sürüm(ler)le NITD analizi, config başına PNG/TXT ve tüm configler
@@ -494,7 +495,7 @@ class App:
                         variable=V["ghost_kaynagi"], value="otomatik", command=self.update_states).grid(
             row=0, column=0, columnspan=3, sticky="w")
         ttk.Label(f, text="Stop (LDE) öncesi yüzeyler silinir, etkisiz coordinate break ve dummy yüzeyler kaldırılır,\n"
-                          "her yüzey için Make Double Pass ile tek yansımalı ghost dosyası kurulur.",
+                          "her yüzey için tek yansımalı ghost dosyası kurulur.",
                   style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", padx=(18, 0))
         ttk.Label(f, text="Ghost yansıtıcı kaplaması:").grid(row=2, column=0, sticky="w", padx=(18, 0))
         self.e_gk = ttk.Entry(f, textvariable=V["ghost_kaplama"], width=10)

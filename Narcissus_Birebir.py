@@ -18,7 +18,7 @@ KISITLAR (orijinal macroyla ayni, her config icin gecerli):
  5) Tek yansimali ghost dosyalari (yuzey 2'den).
     2, 3 ve 5 kodla saglanir (ghostKaynagi='otomatik'): config basina kopyada
     stop oncesi yuzeyler, dummy ve etkisiz CB'ler silinir; ghost dosyalari
-    Make Double Pass ile uretilir. Ayrinti narcissus_ortak.py'nin basinda.
+    kodla uretilir. Ayrinti narcissus_ortak.py'nin basinda.
     Arayuz: Narcissus_Arayuz.py.
  6) Dedektor spektral tepkisi sabit, atmosfer gecirgenligi 1, kaplamalar dalga
     boyundan bagimsiz, govde ve dedektor sabit sicaklikta.

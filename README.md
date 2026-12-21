@@ -49,7 +49,7 @@ PDF rapor sayfaları).
 | `Ghost_Toz_Analizi.py` | Çift yansıma ghost'ları (paraksiyel, GFG raporu gibi: ghost odağının dedektöre uzaklığı, leke çapı, nokta kaynak ve yaygın sahne oranı, yarı çaplarla kesilme) ve toz analizi (gerçek ışın izlemeyle yüzey başına ayak izi, toz kontrastı, gölgenin piksel boyu, izin verilen toz boyu). Düz ve ters tasarım, multi-config, PDF rapor ve CSV. | Standalone veya Interactive Extension |
 | `Ghost_Toz_Arayuz.py` | Ghost ve toz analizinin arayüzü (tkinter). | Standalone |
 | `test_ghost_toz.py` | Ghost ve toz analizinin OpticStudio gerektirmeyen testleri: `python -m pytest -q test_ghost_toz.py` | Gerekmez |
-| `narcissus_ortak.py` | İki Narcissus scriptinin ortak modülü: batch ray trace, config başına tek config'lik kopya, tasarım hazırlığı, ghost dosyalarının üretimi (Make Double Pass), PDF rapor. | - |
+| `narcissus_ortak.py` | İki Narcissus scriptinin ortak modülü: batch ray trace, config başına tek config'lik kopya, tasarım hazırlığı, ghost dosyalarının üretimi, PDF rapor. | - |
 | `test_narcissus.py` | Narcissus scriptlerinin OpticStudio gerektirmeyen testleri (sahte OpticStudio ile multi-config akışı dahil): `python -m pytest -q test_narcissus.py` | Gerekmez |
 
 ## Narcissus analizi: hazırlık, ghost dosyaları ve multi-config akışı
@@ -70,9 +70,11 @@ config için `NARCISSUS/Config_c/` altında şunlar yapılır:
    - kaplamasız yüzeyler uyarılır ya da istenen kaplama atanır.
    Yapılanlar PDF'te config tablosunun altında listelenir.
 3. **Ghost dosyaları** (`GH002000.zmx`, …): ZOS-API'de Ghost Focus Generator
-   olmadığından her yüzey için OpticStudio'nun *Make Double Pass* aracıyla tek
-   yansımalı sistem kurulur: yüzeyde ayna + ghost reflector kaplaması (`I.99`,
-   makaledeki ayar), dönüş yolunda önceki yüzeyler, görüntü dedektör düzleminde.
+   olmadığından her yüzey için tek yansımalı sistem kodla kurulur: yüzeyde ayna +
+   ghost reflector kaplaması (`I.99`, makaledeki ayar), dönüş yolunda önceki yüzeyler
+   ters sırayla (malzeme ve kalınlıklar dönüş yönüne göre), görüntü dedektör düzleminde.
+   GFG'nin single bounce dosyasıyla aynı yapıdadır. (OpticStudio'nun *Make Double Pass*
+   aracı kullanılmaz: ürettiği yüzey dizisi bu kullanıma uymuyor.)
    İsteğe bağlı olarak nominal yarı çaplar dairesel apertüre çevrilir (dönüş
    yolunda soğuk durak ve lens çapları soğuk dönüşü sınırlar).
 4. **Analiz** (birebir, gelişmiş ya da ikisi) ve `NARCISSUS/Narcissus_Rapor_Birebir.pdf`
