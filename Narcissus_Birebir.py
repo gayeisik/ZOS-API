@@ -49,6 +49,8 @@ ayar = dict(
     ghostKaplama='I.99',     # ghost yansitici kaplamasi (makaledeki ayar; I.99 = %1 yansitma)
     aperturCevir=True,       # ghost dosyalarinda yari caplari dairesel aperture cevir (soguk donusu caplar sinirlar)
     kaplamaAta=None,         # kaplamasiz lens yuzeylerine atanacak kaplama (ornek 'I.99'); None = atama, uyar
+    dedektorSonYuzey=0,      # dedektor tarafinin (pencere, filtre) son yuzeyi, LDE no; stop'tan sonraysa o yuzeye
+                             # kadar silinir. 0 = yalnizca stop'tan onceki yuzeyler silinir
     configler=None,          # None = tum configler; ornek [1, 3] ya da 2
     govde=300.0,             # govde sicakligi [K]: sayi, config basina liste ya da 'MCE' (config'in sistem sicakligi)
     dedektor=80.0,           # dedektor sicakligi [K]: sayi ya da config basina liste
@@ -218,6 +220,7 @@ def plot_all(fields, nitd, off_axis, on_axis, temps, first_surface=2, show=True,
     ax.set(title="Surface NITD Contributions (off-axis reference)", xlabel="Field", ylabel="NITD(K)",
            xlim=(0, fields[-1]), ylim=(0, nitd.max() + 0.0001))
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.5)); ax.text(0.01, 0.98, comm, transform=ax.transAxes, va="top", fontsize=8)
+    nc.uc_basamak(ax.yaxis)
     figs.append(("1_surface_nitd_offaxis", fig))
 
     # Graph 2
@@ -228,6 +231,7 @@ def plot_all(fields, nitd, off_axis, on_axis, temps, first_surface=2, show=True,
     ax.set(title="Surface NITD Contributions (on-axis reference)", xlabel="Field", ylabel="NITD(K)",
            xlim=(0, fields[-1]), ylim=(on_surf.min(), on_surf.max() + 0.0001))
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.5)); ax.text(0.01, 0.98, comm, transform=ax.transAxes, va="top", fontsize=8)
+    nc.uc_basamak(ax.yaxis)
     figs.append(("2_surface_nitd_onaxis", fig))
 
     # Graph 3 & 4
@@ -237,11 +241,12 @@ def plot_all(fields, nitd, off_axis, on_axis, temps, first_surface=2, show=True,
     X, Y = np.meshgrid(np.arange(arr.shape[0]), np.arange(arr.shape[1]), indexing="ij")
     ax.plot_surface(X, Y, arr, cmap="viridis")
     ax.set(title="Narcissus Analysis: Surface NITD Contributions")
+    nc.uc_basamak(ax.zaxis)
     figs.append(("3_surface_nitd_3d", fig))
 
     fig, ax = plt.subplots(figsize=(9, 6))
     im = ax.imshow(arr.T, origin="lower", aspect="auto", cmap="jet")
-    fig.colorbar(im, ax=ax)
+    nc.uc_basamak(fig.colorbar(im, ax=ax).ax.yaxis)
     ax.set(title="Narcissus Analysis: Surface NITD Contributions",
            xlabel="Field sample", ylabel=f"Surface number increases upwards from S{first_surface} to S{first_surface + n_surf - 1}")
     figs.append(("4_surface_nitd_falsecolor", fig))
@@ -253,13 +258,14 @@ def plot_all(fields, nitd, off_axis, on_axis, temps, first_surface=2, show=True,
     lo, hi = min(off_axis.min(), on_axis.min()), max(off_axis.max(), on_axis.max())
     ax.set(title="Total NITD", xlabel="Field", ylabel="NITD(K)", xlim=(0, fields[-1]), ylim=(lo, hi if hi > lo else lo + 1e-6))
     ax.legend(); ax.text(0.01, 0.98, comm, transform=ax.transAxes, va="top", fontsize=8)
+    nc.uc_basamak(ax.yaxis)
     figs.append(("5_total_nitd", fig))
 
     # Graph 6
     m = fpa_map_zpl(on_axis)
     fig, ax = plt.subplots(figsize=(7, 6))
     im = ax.imshow(m, cmap="gray_r", vmin=on_axis.min(), vmax=on_axis.max())
-    fig.colorbar(im, ax=ax, label="K")
+    nc.uc_basamak(fig.colorbar(im, ax=ax, label="K").ax.yaxis)
     ax.set(title="Narcissus Analysis: NITD distribution over FPA")
     figs.append(("6_fpa_nitd", fig))
 

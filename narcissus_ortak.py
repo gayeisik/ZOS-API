@@ -202,6 +202,13 @@ def operand(system, Z, name, srf=0, wave=0, hx=0.0, hy=0.0, px=0.0, py=0.0, ex=0
                                       float(px), float(py), float(ex), float(ey))
 
 
+def uc_basamak(*eksenler):
+    """NITD eksenlerinde degerler 3 ondalik basamakla (0.012 gibi)."""
+    from matplotlib.ticker import FormatStrFormatter
+    for e in eksenler:
+        e.set_major_formatter(FormatStrFormatter('%.3f'))
+
+
 class SistemAc:
     """Lens dosyasini ana sisteme dokunmadan ayri sistem olarak acar (LoadNewSystem).
     OpticStudio buna izin vermezse (or. bazi Interactive Extension kurulumlari) dosya ana
@@ -424,8 +431,16 @@ def _kalinlik_ekle(system, i, ek):
     srf.Thickness = float(srf.Thickness) + ek
 
 
-def hazirla(system, Z, kaplama_ata=None, yaz=print):
+def _yuzey_adi(srf, i):
+    yorum = str(srf.Comment).strip()
+    return 'S%d %s%s' % (i, str(srf.Material).strip() or 'hava', (' "%s"' % yorum) if yorum else '')
+
+
+def hazirla(system, Z, kaplama_ata=None, yaz=print, ded_son=0):
     """Sistemi Narcissus analizine hazirlar (yerinde). Donen: yapilanlarin listesi.
+    ded_son: dedektor tarafinin (dewar penceresi, filtre vb.) son yuzeyi, LDE numarasi.
+    Stop'tan sonra kalan S(stop+1)..S(ded_son) de silinir, kalinliklari stop'a eklenir.
+    0: yalnizca stop'tan onceki yuzeyler silinir.
     Duzeltilemeyen durumda NarcissusHata verir."""
     LDE = system.LDE
     islem = []
@@ -442,6 +457,17 @@ def hazirla(system, Z, kaplama_ata=None, yaz=print):
     stop = int(LDE.StopSurface)
     if stop < 1:
         raise NarcissusHata('Stop yuzeyi bulunamadi.')
+    ded_son = int(ded_son or 0)
+    if ded_son > stop:
+        if ded_son >= nsur(system) - 1:
+            raise NarcissusHata('Dedektor tarafinin son yuzeyi (S%d) gecersiz: sistemde %d yuzey var.'
+                                % (ded_son, nsur(system) + 1))
+        ek = sum(float(LDE.GetSurfaceAt(i).Thickness) for i in range(stop + 1, ded_son + 1))
+        silinen = [_yuzey_adi(LDE.GetSurfaceAt(i), i) for i in range(stop + 1, ded_son + 1)]
+        LDE.RemoveSurfacesAt(stop + 1, ded_son - stop)
+        _kalinlik_ekle(system, stop, ek)
+        islem.append('Durak ile dedektor tarafinin son yuzeyi arasindaki %d yuzey silindi (%s); kalinliklari '
+                     'durak yuzeyine eklendi (%.4f, geometrik mesafe korundu).' % (ded_son - stop, ', '.join(silinen), ek))
     if stop > 1:
         silinen = []
         ek = 0.0
@@ -624,7 +650,7 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
                 with SistemAc(app, nominal) as s:
                     s.SaveAs(tek)
             with SistemAc(app, tek) as s:
-                satirlar = hazirla(s, Z, ayar.get('kaplamaAta') or None, yaz)
+                satirlar = hazirla(s, Z, ayar.get('kaplamaAta') or None, yaz, ayar.get('dedektorSonYuzey') or 0)
                 s.SaveAs(narc)
             ghost_uret(app, Z, narc, klasor, ayar.get('ghostKaplama') or 'I.99',
                        bool(ayar.get('aperturCevir', True)), yaz)
@@ -739,6 +765,7 @@ def _cizgi(fv, egriler, etiketler, baslik, xl, yl='NITD (K)'):
         ax.set_title(baslik, fontsize=10)
         ax.set_xlabel(xl, fontsize=9)
         ax.set_ylabel(yl, fontsize=9)
+        uc_basamak(ax.yaxis)
     return ciz
 
 
@@ -782,6 +809,7 @@ def rapor_yaz(sonuclar, pdf_yol, baslik, lens_yol, yontem_satirlari, eksikler=()
                 ax.set_title(bas, fontsize=10)
                 ax.set_xlabel(xl, fontsize=9)
                 ax.set_ylabel('NITD (K)', fontsize=9)
+                uc_basamak(ax.yaxis)
             return ciz
 
         sayfalar.append(_iki_grafik('CONFIG KARŞILAŞTIRMASI',
@@ -800,6 +828,7 @@ def rapor_yaz(sonuclar, pdf_yol, baslik, lens_yol, yontem_satirlari, eksikler=()
             ax.set_xticklabels(['S%d' % s for s in yuzeyler], fontsize=8)
             ax.set_title('Yüzey başına maksimum NITD katkısı', fontsize=10)
             ax.set_ylabel('NITD (K)', fontsize=9)
+            uc_basamak(ax.yaxis)
         sayfalar.append(_iki_grafik('CONFIG KARŞILAŞTIRMASI', bar))
         if not ayni_alan:
             zc.uyari('Configlerin alan ornek sayilari farkli; karsilastirma grafiklerinde her egri kendi alan '
@@ -818,7 +847,7 @@ def rapor_yaz(sonuclar, pdf_yol, baslik, lens_yol, yontem_satirlari, eksikler=()
         def fpa(ax, r=r):
             harita, extent = r['fpa']
             im = ax.imshow(harita, cmap='gray_r', origin='lower', extent=extent)
-            ax.figure.colorbar(im, ax=ax, label='NITD (K)')
+            uc_basamak(ax.figure.colorbar(im, ax=ax, label='NITD (K)').ax.yaxis)
             ax.set_title('FPA üzerinde NITD (on-axis ref.)', fontsize=10)
             ax.grid(False)
         sayfalar.append(_iki_grafik(

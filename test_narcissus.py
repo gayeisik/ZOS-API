@@ -457,3 +457,28 @@ def test_gui_helpers():
     assert a['govde'] == [290.0, 300.0] and a['ortam'] == 'MCE' and a['dedektor'] == 80.0
     assert a['bant'] == (3.0, 5.0) and a['tepki'] is None and a['kaplamaAta'] is None
     assert a['configler'] is None and a['ghostKaynagi'] == 'otomatik'
+
+
+def test_hazirla_detector_side_after_stop(monkeypatch, tmp_path):
+    Z = _install(monkeypatch)
+    # 0 dedektor, 1 soguk durak (stop), 2-3 dewar penceresi, 4-5 Ge, 6-7 ZnSe, 8 goruntu
+    lde = [['', '', 2.0, '', 'Standard'], ['', '', 1.5, 'cold stop', 'Standard'],
+           ['SILICON', 'AR', 1.0, 'pencere', 'Standard'], ['', 'AR', 4.0, '', 'Standard'],
+           ['GERMANIUM', 'AR', 5.0, '', 'Standard'], ['', 'AR', 6.0, '', 'Standard'],
+           ['ZNSE', 'AR', 4.0, '', 'Standard'], ['', 'AR', 20.0, '', 'Standard'], ['', '', 0.0, '', 'Standard']]
+    s = _Sys(_lens(tmp_path, lde=lde, stop=1))
+    islem = nc.hazirla(s, Z, yaz=lambda *x: None, ded_son=3)
+    assert [x.Material for x in s.LDE.s] == ['', '', 'GERMANIUM', '', 'ZNSE', '', '']
+    assert s.LDE.StopSurface == 1
+    assert s.LDE.s[1].Thickness == pytest.approx(1.5 + 1.0 + 4.0)     # durak-Ge mesafesi korunur
+    assert any('pencere' in x for x in islem)
+    s2 = _Sys(_lens(tmp_path, lde=lde, stop=1))
+    with pytest.raises(nc.NarcissusHata):
+        nc.hazirla(s2, Z, yaz=lambda *x: None, ded_son=7)
+
+
+def test_gui_ded_son():
+    import Narcissus_Arayuz as ui
+    assert ui.parse_ded_son('S5 "pencere" (SILICON)') == 5
+    assert ui.parse_ded_son('0 - yok') == 0 and ui.parse_ded_son('') == 0
+    assert ui.build_ayar(dict(ui.DEFAULTS, ded_son='S3 (SILICON)'), 1)['dedektorSonYuzey'] == 3

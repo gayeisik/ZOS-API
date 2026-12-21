@@ -56,6 +56,8 @@ ayar = dict(
     ghostKaplama='I.99',     # ghost yansitici kaplamasi (makaledeki ayar; I.99 = %1 yansitma)
     aperturCevir=True,       # ghost dosyalarinda yari caplari dairesel aperture cevir (soguk donusu caplar sinirlar)
     kaplamaAta=None,         # kaplamasiz lens yuzeylerine atanacak kaplama (ornek 'I.99'); None = atama, uyar
+    dedektorSonYuzey=0,      # dedektor tarafinin (pencere, filtre) son yuzeyi, LDE no; stop'tan sonraysa o yuzeye
+                             # kadar silinir. 0 = yalnizca stop'tan onceki yuzeyler silinir
     configler=None,          # None = tum configler; ornek [1, 3] ya da 2
     govde=300.0,             # govde sicakligi [K]: sayi, config basina liste ya da 'MCE' (config'in sistem sicakligi)
     dedektor=80.0,           # dedektor sicakligi [K]: sayi ya da config basina liste
@@ -380,6 +382,7 @@ def plot_all(r, show=True, save_dir=None):
         ax.plot(fv, nitd[j], label=f"S{s}")
     ax.set(title="Yüzey NITD katkıları (off-axis ref.)\n" + comm, xlabel=xl, ylabel="NITD [K]")
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.5)); ax.grid(alpha=.3)
+    nc.uc_basamak(ax.yaxis)
     figs.append(("1_surface_nitd_offaxis", fig))
 
     on = nitd[:, :1] - nitd
@@ -388,6 +391,7 @@ def plot_all(r, show=True, save_dir=None):
         ax.plot(fv, on[j], label=f"S{s}")
     ax.set(title="Yüzey NITD katkıları (on-axis ref.)\n" + comm, xlabel=xl, ylabel="NITD [K]")
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.5)); ax.grid(alpha=.3)
+    nc.uc_basamak(ax.yaxis)
     figs.append(("2_surface_nitd_onaxis", fig))
 
     fig = plt.figure(figsize=(9, 6))
@@ -396,13 +400,14 @@ def plot_all(r, show=True, save_dir=None):
     ax.plot_surface(X, Y, nitd, cmap="viridis")
     ax.set(title="Yüzey NITD katkıları", xlabel=xl, ylabel="yüzey", zlabel="NITD [K]")
     ax.set_yticks(range(len(S))); ax.set_yticklabels([f"S{s}" for s in S])
+    nc.uc_basamak(ax.zaxis)
     figs.append(("3_surface_nitd_3d", fig))
 
     fig, ax = plt.subplots(figsize=(9, 6))
     im = ax.imshow(nitd, origin="lower", aspect="auto", cmap="jet",
                    extent=(fv[0], fv[-1], -0.5, len(S) - 0.5))
     ax.set_yticks(range(len(S))); ax.set_yticklabels([f"S{s}" for s in S])
-    fig.colorbar(im, ax=ax, label="NITD [K]")
+    nc.uc_basamak(fig.colorbar(im, ax=ax, label="NITD [K]").ax.yaxis)
     ax.set(title="Yüzey NITD katkıları (off-axis ref.)", xlabel=xl)
     figs.append(("4_surface_nitd_falsecolor", fig))
 
@@ -410,12 +415,13 @@ def plot_all(r, show=True, save_dir=None):
     ax.plot(fv, r["off_axis"], label="off-axis ref.")
     ax.plot(fv, r["on_axis"], label="on-axis ref.")
     ax.set(title="Toplam NITD\n" + comm, xlabel=xl, ylabel="NITD [K]"); ax.legend(); ax.grid(alpha=.3)
+    nc.uc_basamak(ax.yaxis)
     figs.append(("5_total_nitd", fig))
 
     x, m = fpa_map(fv, r["on_axis"])
     fig, ax = plt.subplots(figsize=(7, 6))
     im = ax.imshow(m, cmap="gray_r", origin="lower", extent=(x[0], x[-1], x[0], x[-1]))
-    fig.colorbar(im, ax=ax, label="NITD [K] (on-axis ref.)")
+    nc.uc_basamak(fig.colorbar(im, ax=ax, label="NITD [K] (on-axis ref.)").ax.yaxis)
     ax.set(title="FPA üzerinde NITD dağılımı (köşegen = tam alan)", xlabel=xl, ylabel=xl)
     figs.append(("6_fpa_nitd", fig))
 

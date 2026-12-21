@@ -65,6 +65,7 @@ DEFAULTS = {
     "ghost_kaplama": "I.99",
     "apertur": True,
     "kaplama_ata": "",
+    "ded_son": "0 - yok",         # dedektör tarafının son yüzeyi (pencere, filtre)
     "alan_sayisi": "21",
     "isin": "21",
     "tepki": "",
@@ -92,6 +93,12 @@ def parse_configs(text, n_cfg):
     if kotu:
         raise ValueError("Dosyada olmayan config: %s (config sayısı %d)" % (kotu, n_cfg))
     return sorted(set(out))
+
+
+def parse_ded_son(text):
+    """'S5 - "pencere" (GERMANIUM)' -> 5; '0 - yok' / '' -> 0."""
+    m = re.match(r"\s*S?(\d+)", text or "")
+    return int(m.group(1)) if m else 0
 
 
 def parse_floats(text):
@@ -126,6 +133,7 @@ def build_ayar(cfg, n_cfg):
         ghostKaplama=cfg["ghost_kaplama"].strip() or "I.99",
         aperturCevir=bool(cfg["apertur"]),
         kaplamaAta=cfg["kaplama_ata"].strip() or None,
+        dedektorSonYuzey=parse_ded_son(cfg["ded_son"]),
         kopyalariYenile=False,
         vigCfg=cfg["vig_cfg"].strip() or None,
         vigCfgGhost=cfg["vig_cfg"].strip() or None,
@@ -209,6 +217,10 @@ def read_file_info(app, Z, path):
             temp=float(s.SystemData.Environment.Temperature),
             stop_comment=str(s.LDE.GetSurfaceAt(stop).Comment).strip() if stop > 0 else ""))
     s.MCE.SetCurrentConfiguration(1)
+    info["yuzeyler"] = []
+    for k in range(1, min(nc.nsur(s), 16)):
+        srf = s.LDE.GetSurfaceAt(k)
+        info["yuzeyler"].append((k, str(srf.Comment).strip(), str(srf.Material).strip(), k == int(s.LDE.StopSurface)))
     info["waves"] = nc.wavelengths(s)
     info["field_type"] = zc.ad(s.SystemData.Fields.GetFieldType())
     return info
@@ -494,25 +506,28 @@ class App:
         ttk.Radiobutton(f, text="Otomatik: kopyada hazırlık + ghost dosyalarını kod üretsin (önerilen)",
                         variable=V["ghost_kaynagi"], value="otomatik", command=self.update_states).grid(
             row=0, column=0, columnspan=3, sticky="w")
-        ttk.Label(f, text="Stop (LDE) öncesi yüzeyler silinir, etkisiz coordinate break ve dummy yüzeyler kaldırılır,\n"
+        ttk.Label(f, text="Stop (LDE) öncesi yüzeyler ve seçilen dedektör yüzeyleri silinir, dummy/etkisiz CB kaldırılır,\n"
                           "her yüzey için tek yansımalı ghost dosyası kurulur.",
                   style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", padx=(18, 0))
-        ttk.Label(f, text="Ghost yansıtıcı kaplaması:").grid(row=2, column=0, sticky="w", padx=(18, 0))
+        ttk.Label(f, text="Dedektör tarafının son yüzeyi:").grid(row=2, column=0, sticky="w", padx=(18, 0))
+        self.cb_ded = ttk.Combobox(f, textvariable=V["ded_son"], width=34, values=["0 - yok"])
+        self.cb_ded.grid(row=2, column=1, columnspan=2, sticky="w")
+        ttk.Label(f, text="Ghost yansıtıcı kaplaması:").grid(row=3, column=0, sticky="w", padx=(18, 0))
         self.e_gk = ttk.Entry(f, textvariable=V["ghost_kaplama"], width=10)
-        self.e_gk.grid(row=2, column=1, sticky="w")
-        ttk.Label(f, text="I.99 = %1 yansıtma (makaledeki ayar)", style="Hint.TLabel").grid(row=2, column=2, sticky="w")
+        self.e_gk.grid(row=3, column=1, sticky="w")
+        ttk.Label(f, text="I.99 = %1 yansıtma (makaledeki ayar)", style="Hint.TLabel").grid(row=3, column=2, sticky="w")
         self.c_ap = ttk.Checkbutton(f, text="Yarı çapları dairesel apertüre çevir (soğuk dönüşü çaplar sınırlar)",
                                     variable=V["apertur"])
-        self.c_ap.grid(row=3, column=0, columnspan=3, sticky="w", padx=(18, 0))
-        ttk.Label(f, text="Kaplamasız yüzeylere ata:").grid(row=4, column=0, sticky="w", padx=(18, 0))
+        self.c_ap.grid(row=4, column=0, columnspan=3, sticky="w", padx=(18, 0))
+        ttk.Label(f, text="Kaplamasız yüzeylere ata:").grid(row=5, column=0, sticky="w", padx=(18, 0))
         self.e_ka = ttk.Entry(f, textvariable=V["kaplama_ata"], width=10)
-        self.e_ka.grid(row=4, column=1, sticky="w")
-        ttk.Label(f, text="boş = atama, sadece uyar", style="Hint.TLabel").grid(row=4, column=2, sticky="w")
+        self.e_ka.grid(row=5, column=1, sticky="w")
+        ttk.Label(f, text="boş = atama, sadece uyar", style="Hint.TLabel").grid(row=5, column=2, sticky="w")
         ttk.Radiobutton(f, text="Mevcut: Ghost Focus Generator ile elle üretilmiş dosyaları kullan (hazırlık yapılmaz)",
                         variable=V["ghost_kaynagi"], value="mevcut", command=self.update_states).grid(
-            row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            row=6, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Label(f, text="Tek config: lens klasöründe; multi-config: NARCISSUS/Config_c klasörlerinde.",
-                  style="Hint.TLabel").grid(row=6, column=0, columnspan=3, sticky="w", padx=(18, 0))
+                  style="Hint.TLabel").grid(row=7, column=0, columnspan=3, sticky="w", padx=(18, 0))
 
         # 4. sürüm
         f = ttk.LabelFrame(right, text="4. Analiz sürümü", padding=6)
@@ -583,7 +598,7 @@ class App:
         self.e_govde.configure(state="disabled" if V["govde_mce"].get() else "normal")
         self.e_ortam.configure(state="disabled" if V["ortam_mce"].get() else "normal")
         oto = V["ghost_kaynagi"].get() == "otomatik"
-        for w in (self.e_gk, self.c_ap, self.e_ka):
+        for w in (self.e_gk, self.c_ap, self.e_ka, self.cb_ded):
             w.configure(state="normal" if oto else "disabled")
         surum = V["surum"].get()
         for w in self.gel_widgets:
@@ -644,6 +659,12 @@ class App:
         if any(abs(c["t0"]) > 1e9 for c in info["configs"]):
             satir.append("UYARI: obje sonsuzda; tasarım ters (dedektör = obje) olmalı.")
         self.file_info.configure(text="\n".join(satir))
+        secenek = ["0 - yok"] + ["S%d%s%s%s" % (k, (' "%s"' % yorum) if yorum else "", " (%s)" % (mat or "hava"),
+                                                  " - STOP" if stop else "")
+                                 for k, yorum, mat, stop in info.get("yuzeyler", [])]
+        self.cb_ded.configure(values=secenek)
+        eski = parse_ded_son(self.v["ded_son"].get())
+        self.v["ded_son"].set(next((x for x in secenek if parse_ded_son(x) == eski), "0 - yok"))
 
     def collect(self):
         return {k: (v.get() if isinstance(v, tk.BooleanVar) else v.get().strip()) for k, v in self.v.items()}
