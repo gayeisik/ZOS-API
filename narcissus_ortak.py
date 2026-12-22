@@ -277,7 +277,50 @@ def config_listesi(n_cfg, secim):
     return secim
 
 
-def _tek_config_kopya(app, nominal, c, kopya):
+def maks_yari_caplar(system):
+    """Yari caplari configden confige degisen ya da Automatic olan yuzeyler icin tum configlerdeki en buyuk
+    yari cap: {yuzey: deger}. Mercek tek; zoom/sicaklik configlerinde otomatik yari cap her configde demetin
+    kapladigi alana gore farkli hesaplanir (OpticStudio'nun 'Maximum' solve'u ile ayni mantik).
+    Tasarimda fixed ve her configde ayni olan yari caplar listeye girmez, olduklari gibi kalir."""
+    LDE, mce = system.LDE, system.MCE
+    n_cfg = int(mce.NumberOfConfigurations)
+    yuzeyler = range(1, nsur(system))          # obje ve goruntu haric
+    try:
+        eski = int(mce.CurrentConfiguration)
+    except Exception:
+        eski = 1
+    degerler = {i: [] for i in yuzeyler}
+    try:
+        for c in range(1, n_cfg + 1):
+            mce.SetCurrentConfiguration(c)
+            for i in yuzeyler:
+                degerler[i].append(float(LDE.GetSurfaceAt(i).SemiDiameter))
+    finally:
+        mce.SetCurrentConfiguration(eski)
+    sonuc = {}
+    for i in yuzeyler:
+        v = degerler[i]
+        if not v:
+            continue
+        otomatik = _solve_adi(LDE.GetSurfaceAt(i).SemiDiameterCell) != 'Fixed'
+        if otomatik or max(v) - min(v) > 1e-9 * max(1.0, abs(max(v))):
+            sonuc[i] = max(v)
+    return sonuc
+
+
+def _yari_cap_ata(system, yari_cap):
+    LDE = system.LDE
+    for i, v in yari_cap.items():
+        srf = LDE.GetSurfaceAt(i)
+        try:
+            srf.SemiDiameterCell.MakeSolveFixed()
+        except Exception:
+            pass
+        srf.SemiDiameter = float(v)
+
+
+def _tek_config_kopya(app, nominal, c, kopya, yari_cap=None):
+    """yari_cap: {yuzey: deger}; tek config'e indirdikten sonra bu yari caplar fixed olarak yazilir."""
     with SistemAc(app, nominal) as s:
         mce = s.MCE
         mce.SetCurrentConfiguration(c)
@@ -293,6 +336,8 @@ def _tek_config_kopya(app, nominal, c, kopya):
                 mce.RemoveOperandAt(1)
         if int(mce.NumberOfConfigurations) != 1:
             raise NarcissusHata('Config %d tek config\'e indirilemedi.' % c)
+        if yari_cap:
+            _yari_cap_ata(s, yari_cap)
         s.SaveAs(kopya)
 
 
@@ -681,6 +726,16 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
     Donen: {c: (hazir_lens, klasor, hazirlik_satirlari)} ve hatalar [(c, mesaj)]."""
     kok = os.path.splitext(os.path.basename(nominal))[0]
     hazir, hatalar = {}, []
+    yari_cap = {}
+    if n_cfg > 1:
+        # Makrodaki 'Set maximum diameter': yari caplar tum configlerin en buyugu (yalnizca analiz edilenler degil)
+        with SistemAc(app, nominal) as s:
+            yari_cap = maks_yari_caplar(s)
+        if yari_cap:
+            yaz('Yari caplar %d configin en buyuguyle sabitlendi: %s' % (
+                n_cfg, ', '.join('S%d=%.4f' % (i, v) for i, v in sorted(yari_cap.items()))))
+        else:
+            yaz('Yari caplar tasarimda fixed ve tum configlerde ayni: degistirilmedi.')
     for c in configler:
         klasor = zc.klasor_olustur(os.path.join(os.path.dirname(nominal), CIKTI_KLASOR, 'Config_%d' % c))
         tek = os.path.join(klasor, '%s_C%d.zmx' % (kok, c))
@@ -688,7 +743,7 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
         yaz('\n--- Config %d: hazirlik ---' % c)
         try:
             if n_cfg > 1:
-                _tek_config_kopya(app, nominal, c, tek)
+                _tek_config_kopya(app, nominal, c, tek, yari_cap)
             else:
                 with SistemAc(app, nominal) as s:
                     s.SaveAs(tek)

@@ -491,3 +491,42 @@ def test_gui_ded_son():
     assert ui.parse_ded_son('S5 "pencere" (SILICON)') == 5
     assert ui.parse_ded_son('0 - yok') == 0 and ui.parse_ded_son('') == 0
     assert ui.build_ayar(dict(ui.DEFAULTS, ded_son='S3 (SILICON)'), 1)['dedektorSonYuzey'] == 3
+
+
+def test_maks_yari_caplar():
+    # S1 fixed ve sabit, S2 automatic (confige gore degisir), S3 fixed ama MCE ile degisiyor, S4 goruntu
+    class C:
+        def __init__(self, solve):
+            self.Solve = solve
+
+        def MakeSolveFixed(self):
+            self.Solve = 'Fixed'
+            return True
+
+    class S:
+        def __init__(self, f, solve):
+            self.f, self.SemiDiameterCell, self.sabit = f, C(solve), None
+
+        @property
+        def SemiDiameter(self):
+            return self.sabit if self.sabit is not None else self.f(sis.MCE.CurrentConfiguration)
+
+        @SemiDiameter.setter
+        def SemiDiameter(self, v):
+            self.sabit = v
+
+    class M:
+        NumberOfConfigurations, CurrentConfiguration = 3, 2
+
+        def SetCurrentConfiguration(self, c):
+            self.CurrentConfiguration = c
+
+    yz = [S(lambda c: 0, 'Fixed'), S(lambda c: 4.0, 'Fixed'), S(lambda c: 5.0 + c, 'Automatic'),
+          S(lambda c: 7.0 - c, 'Fixed'), S(lambda c: 9.0, 'Automatic')]
+    sis = types.SimpleNamespace(LDE=types.SimpleNamespace(GetSurfaceAt=lambda i: yz[i], NumberOfSurfaces=5),
+                                MCE=M())
+    m = nc.maks_yari_caplar(sis)
+    assert m == {2: 8.0, 3: 6.0}
+    assert sis.MCE.CurrentConfiguration == 2          # config geri alinir
+    nc._yari_cap_ata(sis, m)
+    assert yz[2].SemiDiameter == 8.0 and yz[2].SemiDiameterCell.Solve == 'Fixed'

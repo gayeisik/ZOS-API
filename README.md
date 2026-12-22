@@ -61,6 +61,9 @@ config için `NARCISSUS/Config_c/` altında şunlar yapılır:
 
 1. **Tek config'lik kopya** (`<lens>_Cc.zmx`): MakeSingleConfiguration.
 2. **Tasarım hazırlığı** (`<lens>_Cc_NARC.zmx`, makaledeki koşullar):
+   - multi-config'te yarı çapı Automatic olan ya da configden confige değişen yüzeyler, **tüm
+     configlerdeki en büyük** yarı çapla sabitlenir (makrodaki "Set maximum diameter"; mercek
+     tek). Tasarımda fixed ve her configde aynı olan yarı çaplar değişmez;
    - solve/pickup'lar ve yarı çaplar fixed yapılır;
    - stop'tan önceki yüzeyler (dedektör penceresi, filtre, …) silinir, kalınlıkları
      obje mesafesine eklenir: soğuk durak = yüzey 1. Arayüzde seçilen "dedektör tarafının son
