@@ -51,6 +51,8 @@ ayar = dict(
     kaplamaAta=None,         # kaplamasiz lens yuzeylerine atanacak kaplama (ornek 'I.99'); None = atama, uyar
     dedektorSonYuzey=0,      # dedektor tarafinin (pencere, filtre) son yuzeyi, LDE no; stop'tan sonraysa o yuzeye
                              # kadar silinir. 0 = yalnizca stop'tan onceki yuzeyler silinir
+    yariCapYeniden=True,     # True (makro gibi): yari caplar isin demetinden (CA) yeniden hesaplanir, configlerin
+                             # en buyugu alinir. False: tasarimdaki fixed (or. uretilebilirlik paylı) caplar korunur
     esdegerHava=True,        # silinen yuzeylerin kalinliklari t/n (esdeger hava) eklenir: odak ve WFNO korunur.
                              # False = geometrik toplam (fiziksel boy korunur, camlar silinince sistem defokus olur)
     configler=None,          # None = tum configler; ornek [1, 3] ya da 2

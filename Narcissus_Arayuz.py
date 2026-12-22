@@ -66,7 +66,8 @@ DEFAULTS = {
     "apertur": True,
     "kaplama_ata": "",
     "ded_son": "0 - yok",         # dedektör tarafının son yüzeyi (pencere, filtre)
-    "esdeger_hava": True,         # silinen camlar için t/n (WFNO korunur)
+    "esdeger_hava": True,
+    "yaricap_yeniden": True,      # yarı çaplar ışından (CA), configlerin en büyüğü         # silinen camlar için t/n (WFNO korunur)
     "alan_sayisi": "21",
     "isin": "21",
     "tepki": "",
@@ -136,6 +137,7 @@ def build_ayar(cfg, n_cfg):
         kaplamaAta=cfg["kaplama_ata"].strip() or None,
         dedektorSonYuzey=parse_ded_son(cfg["ded_son"]),
         esdegerHava=bool(cfg["esdeger_hava"]),
+        yariCapYeniden=bool(cfg["yaricap_yeniden"]),
         kopyalariYenile=False,
         vigCfg=cfg["vig_cfg"].strip() or None,
         vigCfgGhost=cfg["vig_cfg"].strip() or None,
@@ -517,22 +519,25 @@ class App:
         self.c_es = ttk.Checkbutton(f, text="Silinen camlar için eşdeğer hava kalınlığı t/n (odak ve WFNO korunur)",
                                     variable=V["esdeger_hava"])
         self.c_es.grid(row=3, column=0, columnspan=3, sticky="w", padx=(18, 0))
-        ttk.Label(f, text="Ghost yansıtıcı kaplaması:").grid(row=4, column=0, sticky="w", padx=(18, 0))
+        self.c_yc = ttk.Checkbutton(f, text="Yarı çapları ışından hesapla (CA, configlerin en büyüğü; makrodaki gibi)",
+                                    variable=V["yaricap_yeniden"])
+        self.c_yc.grid(row=4, column=0, columnspan=3, sticky="w", padx=(18, 0))
+        ttk.Label(f, text="Ghost yansıtıcı kaplaması:").grid(row=5, column=0, sticky="w", padx=(18, 0))
         self.e_gk = ttk.Entry(f, textvariable=V["ghost_kaplama"], width=10)
-        self.e_gk.grid(row=4, column=1, sticky="w")
-        ttk.Label(f, text="I.99 = %1 yansıtma (makaledeki ayar)", style="Hint.TLabel").grid(row=4, column=2, sticky="w")
+        self.e_gk.grid(row=5, column=1, sticky="w")
+        ttk.Label(f, text="I.99 = %1 yansıtma (makaledeki ayar)", style="Hint.TLabel").grid(row=5, column=2, sticky="w")
         self.c_ap = ttk.Checkbutton(f, text="Yarı çapları dairesel apertüre çevir (soğuk dönüşü çaplar sınırlar)",
                                     variable=V["apertur"])
-        self.c_ap.grid(row=5, column=0, columnspan=3, sticky="w", padx=(18, 0))
-        ttk.Label(f, text="Kaplamasız yüzeylere ata:").grid(row=6, column=0, sticky="w", padx=(18, 0))
+        self.c_ap.grid(row=6, column=0, columnspan=3, sticky="w", padx=(18, 0))
+        ttk.Label(f, text="Kaplamasız yüzeylere ata:").grid(row=7, column=0, sticky="w", padx=(18, 0))
         self.e_ka = ttk.Entry(f, textvariable=V["kaplama_ata"], width=10)
-        self.e_ka.grid(row=6, column=1, sticky="w")
-        ttk.Label(f, text="boş = atama, sadece uyar", style="Hint.TLabel").grid(row=6, column=2, sticky="w")
+        self.e_ka.grid(row=7, column=1, sticky="w")
+        ttk.Label(f, text="boş = atama, sadece uyar", style="Hint.TLabel").grid(row=7, column=2, sticky="w")
         ttk.Radiobutton(f, text="Mevcut: Ghost Focus Generator ile elle üretilmiş dosyaları kullan (hazırlık yapılmaz)",
                         variable=V["ghost_kaynagi"], value="mevcut", command=self.update_states).grid(
-            row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            row=8, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Label(f, text="Tek config: lens klasöründe; multi-config: NARCISSUS/Config_c klasörlerinde.",
-                  style="Hint.TLabel").grid(row=8, column=0, columnspan=3, sticky="w", padx=(18, 0))
+                  style="Hint.TLabel").grid(row=9, column=0, columnspan=3, sticky="w", padx=(18, 0))
 
         # 4. sürüm
         f = ttk.LabelFrame(right, text="4. Analiz sürümü", padding=6)
@@ -603,7 +608,7 @@ class App:
         self.e_govde.configure(state="disabled" if V["govde_mce"].get() else "normal")
         self.e_ortam.configure(state="disabled" if V["ortam_mce"].get() else "normal")
         oto = V["ghost_kaynagi"].get() == "otomatik"
-        for w in (self.e_gk, self.c_ap, self.e_ka, self.cb_ded, self.c_es):
+        for w in (self.e_gk, self.c_ap, self.e_ka, self.cb_ded, self.c_es, self.c_yc):
             w.configure(state="normal" if oto else "disabled")
         surum = V["surum"].get()
         for w in self.gel_widgets:

@@ -279,14 +279,23 @@ def config_listesi(n_cfg, secim):
     return secim
 
 
-def maks_yari_caplar(system):
-    """Yari caplari configden confige degisen ya da Automatic olan yuzeyler icin tum configlerdeki en buyuk
-    yari cap: {yuzey: deger}. Mercek tek; zoom/sicaklik configlerinde otomatik yari cap her configde demetin
-    kapladigi alana gore farkli hesaplanir (OpticStudio'nun 'Maximum' solve'u ile ayni mantik).
-    Tasarimda fixed ve her configde ayni olan yari caplar listeye girmez, olduklari gibi kalir."""
+def maks_yari_caplar(system, Z=None, yeniden=True):
+    """Makrodaki 'Set maximum diameter': {yuzey: tum configlerdeki en buyuk yari cap}.
+    yeniden=True (makro gibi): obje, stop ve goruntu disindaki tum yuzeylerin yari capi Automatic yapilir,
+      yani tasarimdaki (yuvarlanmis, uretilebilirlik paylı) degerler yerine isin demetinin gercekten
+      kapladigi acik aciklik (CA) her configde yeniden hesaplanir ve en buyugu alinir.
+    yeniden=False: tasarimdaki fixed degerler korunur; yalnizca Automatic olan ya da configden confige
+      degisen yari caplar en buyuk degere sabitlenir.
+    Stop yuzeyi hicbir zaman degistirilmez (soguk durak acikligi / sistem aperturu)."""
     LDE, mce = system.LDE, system.MCE
     n_cfg = int(mce.NumberOfConfigurations)
-    yuzeyler = range(1, nsur(system))          # obje ve goruntu haric
+    stop = int(LDE.StopSurface)
+    yuzeyler = [i for i in range(1, nsur(system)) if i != stop]     # obje, stop ve goruntu haric
+    if yeniden:
+        oto = Z.Editors.SolveType.Automatic
+        for i in yuzeyler:
+            cell = LDE.GetSurfaceAt(i).SemiDiameterCell
+            cell.SetSolveData(cell.CreateSolveType(oto))
     try:
         eski = int(mce.CurrentConfiguration)
     except Exception:
@@ -295,6 +304,10 @@ def maks_yari_caplar(system):
     try:
         for c in range(1, n_cfg + 1):
             mce.SetCurrentConfiguration(c)
+            try:
+                system.UpdateStatus()
+            except Exception:
+                pass
             for i in yuzeyler:
                 degerler[i].append(float(LDE.GetSurfaceAt(i).SemiDiameter))
     finally:
@@ -304,7 +317,7 @@ def maks_yari_caplar(system):
         v = degerler[i]
         if not v:
             continue
-        otomatik = _solve_adi(LDE.GetSurfaceAt(i).SemiDiameterCell) != 'Fixed'
+        otomatik = yeniden or _solve_adi(LDE.GetSurfaceAt(i).SemiDiameterCell) != 'Fixed'
         if otomatik or max(v) - min(v) > 1e-9 * max(1.0, abs(max(v))):
             sonuc[i] = max(v)
     return sonuc
@@ -728,16 +741,16 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
     Donen: {c: (hazir_lens, klasor, hazirlik_satirlari)} ve hatalar [(c, mesaj)]."""
     kok = os.path.splitext(os.path.basename(nominal))[0]
     hazir, hatalar = {}, []
-    yari_cap = {}
-    if n_cfg > 1:
-        # Makrodaki 'Set maximum diameter': yari caplar tum configlerin en buyugu (yalnizca analiz edilenler degil)
-        with SistemAc(app, nominal) as s:
-            yari_cap = maks_yari_caplar(s)
-        if yari_cap:
-            yaz('Yari caplar %d configin en buyuguyle sabitlendi: %s' % (
-                n_cfg, ', '.join('S%d=%.4f' % (i, v) for i, v in sorted(yari_cap.items()))))
-        else:
-            yaz('Yari caplar tasarimda fixed ve tum configlerde ayni: degistirilmedi.')
+    # Makrodaki 'Set maximum diameter': yari caplar tum configlerin en buyugu (yalnizca analiz edilenler degil)
+    yeniden = bool(ayar.get('yariCapYeniden', True))
+    with SistemAc(app, nominal) as s:
+        yari_cap = maks_yari_caplar(s, Z, yeniden)
+    if yari_cap:
+        yaz('Yari caplar %s, %d configin en buyuguyle sabitlendi: %s' % (
+            'isin demetinden yeniden hesaplanip (CA)' if yeniden else 'otomatik/degisken olanlar', n_cfg,
+            ', '.join('S%d=%.4f' % (i, v) for i, v in sorted(yari_cap.items()))))
+    else:
+        yaz('Yari caplar tasarimda fixed ve tum configlerde ayni: degistirilmedi.')
     for c in configler:
         klasor = zc.klasor_olustur(os.path.join(os.path.dirname(nominal), CIKTI_KLASOR, 'Config_%d' % c))
         tek = os.path.join(klasor, '%s_C%d.zmx' % (kok, c))
@@ -748,6 +761,8 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
                 _tek_config_kopya(app, nominal, c, tek, yari_cap)
             else:
                 with SistemAc(app, nominal) as s:
+                    if yari_cap:
+                        _yari_cap_ata(s, yari_cap)
                     s.SaveAs(tek)
             with SistemAc(app, tek) as s:
                 satirlar = hazirla(s, Z, ayar.get('kaplamaAta') or None, yaz, ayar.get('dedektorSonYuzey') or 0,

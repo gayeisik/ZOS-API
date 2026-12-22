@@ -135,6 +135,12 @@ class _Cell:
     def MakeSolveFixed(self):
         return True
 
+    def CreateSolveType(self, t):
+        return t
+
+    def SetSolveData(self, d):
+        return True
+
 
 class _Srf:
     def __init__(self, mat, coat, t=10.0, comment='', tip='Standard', r=100.0):
@@ -284,7 +290,7 @@ def _install(monkeypatch):
     return types.SimpleNamespace(
         Analysis=types.SimpleNamespace(AnalysisIDM=types.SimpleNamespace(VignettingDiagramSettings='VIG',
                                                                          YNIContributions='YNI')),
-        Editors=types.SimpleNamespace(LDE=types.SimpleNamespace(
+        Editors=types.SimpleNamespace(SolveType=types.SimpleNamespace(Automatic='Automatic'), LDE=types.SimpleNamespace(
             SurfaceType=types.SimpleNamespace(CoordinateBreak='CB'),
             SurfaceColumn=types.SimpleNamespace(**{'Par%d' % k: k for k in range(1, 6)}))))
 
@@ -494,7 +500,8 @@ def test_gui_ded_son():
 
 
 def test_maks_yari_caplar():
-    # S1 fixed ve sabit, S2 automatic (confige gore degisir), S3 fixed ama MCE ile degisiyor, S4 goruntu
+    # S1 stop, S2 automatic (confige gore degisir), S3 fixed ama MCE ile degisiyor, S4 fixed sabit
+    # (or. uretilebilirlik paylı tasarim degeri), S5 goruntu
     class C:
         def __init__(self, solve):
             self.Solve = solve
@@ -502,6 +509,12 @@ def test_maks_yari_caplar():
         def MakeSolveFixed(self):
             self.Solve = 'Fixed'
             return True
+
+        def CreateSolveType(self, t):
+            return t
+
+        def SetSolveData(self, d):
+            self.Solve = d
 
     class S:
         def __init__(self, f, solve):
@@ -521,13 +534,18 @@ def test_maks_yari_caplar():
         def SetCurrentConfiguration(self, c):
             self.CurrentConfiguration = c
 
-    yz = [S(lambda c: 0, 'Fixed'), S(lambda c: 4.0, 'Fixed'), S(lambda c: 5.0 + c, 'Automatic'),
-          S(lambda c: 7.0 - c, 'Fixed'), S(lambda c: 9.0, 'Automatic')]
-    sis = types.SimpleNamespace(LDE=types.SimpleNamespace(GetSurfaceAt=lambda i: yz[i], NumberOfSurfaces=5),
-                                MCE=M())
-    m = nc.maks_yari_caplar(sis)
-    assert m == {2: 8.0, 3: 6.0}
+    def kur():
+        return [S(lambda c: 0, 'Fixed'), S(lambda c: 2.4, 'Fixed'), S(lambda c: 5.0 + c, 'Automatic'),
+                S(lambda c: 7.0 - c, 'Fixed'), S(lambda c: 4.0, 'Fixed'), S(lambda c: 9.0, 'Automatic')]
+    Z = types.SimpleNamespace(Editors=types.SimpleNamespace(SolveType=types.SimpleNamespace(Automatic='Automatic')))
+    yz = kur()
+    sis = types.SimpleNamespace(LDE=types.SimpleNamespace(GetSurfaceAt=lambda i: yz[i], NumberOfSurfaces=6,
+                                                          StopSurface=1), MCE=M())
+    assert nc.maks_yari_caplar(sis, Z, yeniden=False) == {2: 8.0, 3: 6.0}
     assert sis.MCE.CurrentConfiguration == 2          # config geri alinir
+    m = nc.maks_yari_caplar(sis, Z)                   # makro gibi: stop disindaki tum yuzeyler
+    assert m == {2: 8.0, 3: 6.0, 4: 4.0}
+    assert yz[1].SemiDiameterCell.Solve == 'Fixed'    # stop'a dokunulmaz
     nc._yari_cap_ata(sis, m)
     assert yz[2].SemiDiameter == 8.0 and yz[2].SemiDiameterCell.Solve == 'Fixed'
 
