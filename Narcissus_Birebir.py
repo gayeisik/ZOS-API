@@ -51,6 +51,8 @@ ayar = dict(
     kaplamaAta=None,         # kaplamasiz lens yuzeylerine atanacak kaplama (ornek 'I.99'); None = atama, uyar
     dedektorSonYuzey=0,      # dedektor tarafinin (pencere, filtre) son yuzeyi, LDE no; stop'tan sonraysa o yuzeye
                              # kadar silinir. 0 = yalnizca stop'tan onceki yuzeyler silinir
+    esdegerHava=True,        # silinen yuzeylerin kalinliklari t/n (esdeger hava) eklenir: odak ve WFNO korunur.
+                             # False = geometrik toplam (fiziksel boy korunur, camlar silinince sistem defokus olur)
     configler=None,          # None = tum configler; ornek [1, 3] ya da 2
     govde=300.0,             # govde sicakligi [K]: sayi, config basina liste ya da 'MCE' (config'in sistem sicakligi)
     dedektor=80.0,           # dedektor sicakligi [K]: sayi ya da config basina liste

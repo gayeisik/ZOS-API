@@ -63,7 +63,13 @@ config için `NARCISSUS/Config_c/` altında şunlar yapılır:
 2. **Tasarım hazırlığı** (`<lens>_Cc_NARC.zmx`, makaledeki koşullar):
    - solve/pickup'lar ve yarı çaplar fixed yapılır;
    - stop'tan önceki yüzeyler (dedektör penceresi, filtre, …) silinir, kalınlıkları
-     obje mesafesine eklenir: soğuk durak = yüzey 1, geometrik mesafe korunur;
+     obje mesafesine eklenir: soğuk durak = yüzey 1. Arayüzde seçilen "dedektör tarafının son
+     yüzeyi"ne kadar stop'tan sonraki yüzeyler de silinir, kalınlıkları stop'a eklenir;
+   - eklenen kalınlık varsayılan olarak **eşdeğer hava kalınlığıdır** (Σ t/n, birincil dalga
+     boyunda): camın yerine aynı kalınlıkta hava koymak sistemi defokus eder, WFNO değişir;
+     t/n ise düz plaka için paraksiyel olarak tam karşılıktır (odak ve WFNO korunur, fiziksel boy
+     kısalır). `esdegerHava=False` geometrik toplamı kullanır. Silinen kısımda eğrilikli (güçlü)
+     bir yüzey varsa uyarı verilir;
    - etkisiz coordinate break'ler ve dummy yüzeyler (iki tarafı hava) silinir,
      kalınlıkları önceki yüzeye eklenir;
    - tilt/decenter varsa config durur (dönel simetri yok);

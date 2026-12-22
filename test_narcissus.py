@@ -126,6 +126,7 @@ def test_fpa_maps():
 # sicakligini ve ghost yansitmasini degistirir; boylece configlerin sonuclari farkli olur.
 MATS = ['', '', 'GERMANIUM', '', 'ZNSE', '', '']   # 0..6, goruntu = 6
 COATS = ['', '', 'AR.01', 'AR.01', 'AR.01', 'AR.01', '']
+INDIS = {'': 1.0, 'SILICON': 3.4, 'GERMANIUM': 4.0, 'ZNSE': 2.4, 'MIRROR': 1.0}
 
 
 class _Cell:
@@ -277,6 +278,7 @@ def _install(monkeypatch):
     monkeypatch.setattr(nc, 'trace_unpol', unpol)
     monkeypatch.setattr(nc, 'wavelengths', lambda s: [3.0, 4.0, 5.0])
     monkeypatch.setattr(nc, 'primary_wave', lambda s: 2)
+    monkeypatch.setattr(nc, '_indis', lambda s, Z, i: INDIS[str(s.LDE.GetSurfaceAt(i).Material).strip()])
     monkeypatch.setattr(nc, 'operand', lambda s, Z, name, srf, *a:
                         0.1 * srf if name == 'YNIP' else (0.2 if a[-1] == 1 else 0.4))
     return types.SimpleNamespace(
@@ -328,7 +330,7 @@ def test_hazirla_stop_dummy_cb(monkeypatch, tmp_path):
     mats = [x.Material for x in s.LDE.s]
     assert mats == ['', '', 'GERMANIUM', '', 'ZNSE', '', '']
     assert s.LDE.StopSurface == 1
-    assert s.LDE.s[0].Thickness == pytest.approx(2.0 + 1.0 + 3.0)    # dedektor-durak mesafesi korunur
+    assert s.LDE.s[0].Thickness == pytest.approx(2.0 + 1.0 / 3.4 + 3.0)   # esdeger hava: Si penceresi t/n
     assert s.LDE.s[3].Thickness == pytest.approx(6.0 + 7.0 + 0.5)    # dummy ve CB kalinliklari
     assert s.LDE.s[4].Coating == 'AR'                                 # kaplamasiz yuzeye atama
     assert any('2 yuzey silindi' in x for x in islem)
@@ -470,8 +472,15 @@ def test_hazirla_detector_side_after_stop(monkeypatch, tmp_path):
     islem = nc.hazirla(s, Z, yaz=lambda *x: None, ded_son=3)
     assert [x.Material for x in s.LDE.s] == ['', '', 'GERMANIUM', '', 'ZNSE', '', '']
     assert s.LDE.StopSurface == 1
-    assert s.LDE.s[1].Thickness == pytest.approx(1.5 + 1.0 + 4.0)     # durak-Ge mesafesi korunur
+    assert s.LDE.s[1].Thickness == pytest.approx(1.5 + 1.0 / 3.4 + 4.0)   # esdeger hava (WFNO korunur)
     assert any('pencere' in x for x in islem)
+    assert any('egrilikli' in x for x in islem)          # mock yuzeyleri R = 100: guclu eleman uyarisi
+    sg = _Sys(_lens(tmp_path, lde=lde, stop=1))
+    nc.hazirla(sg, Z, yaz=lambda *x: None, ded_son=3, esdeger_hava=False)
+    assert sg.LDE.s[1].Thickness == pytest.approx(1.5 + 1.0 + 4.0)      # geometrik: boy korunur
+    duz = [v + [0.0] if 2 <= k <= 3 else v for k, v in enumerate(lde)]
+    sd = _Sys(_lens(tmp_path, lde=duz, stop=1))
+    assert not any('egrilikli' in x for x in nc.hazirla(sd, Z, yaz=lambda *x: None, ded_son=3))
     s2 = _Sys(_lens(tmp_path, lde=lde, stop=1))
     with pytest.raises(nc.NarcissusHata):
         nc.hazirla(s2, Z, yaz=lambda *x: None, ded_son=7)

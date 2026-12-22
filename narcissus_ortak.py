@@ -436,11 +436,57 @@ def _yuzey_adi(srf, i):
     return 'S%d %s%s' % (i, str(srf.Material).strip() or 'hava', (' "%s"' % yorum) if yorum else '')
 
 
-def hazirla(system, Z, kaplama_ata=None, yaz=print, ded_son=0):
+def _indis(system, Z, i):
+    """Yuzey i'den sonraki ortamin birincil dalga boyundaki kirilma indisi (INDX). Hava = 1."""
+    if not str(system.LDE.GetSurfaceAt(i).Material).strip():
+        return 1.0
+    n = float(operand(system, Z, 'INDX', i, primary_wave(system)))
+    if not (math.isfinite(n) and n > 0):
+        raise NarcissusHata('Yuzey %d malzemesinin (%s) kirilma indisi okunamadi.'
+                            % (i, str(system.LDE.GetSurfaceAt(i).Material).strip()))
+    return n
+
+
+def _duz_mu(srf):
+    try:
+        r = float(srf.Radius)
+    except Exception:
+        return True
+    return r == 0 or not math.isfinite(r) or abs(r) > 1e10
+
+
+def _silinen_mesafe(system, Z, hedef, ilk, son, esdeger_hava):
+    """S(ilk)..S(son) silinip kalinliklari 'hedef' yuzeyine eklenecek. Donen: (eklenecek kalinlik, aciklama,
+    uyarilar). esdeger_hava: her ortam kalinligi indisine bolunur ve hedef ortamin indisiyle carpilir
+    (t_es = n_hedef * sum t_i / n_i). Duz plaka icin bu paraksiyel olarak tam esdegerdir: sonraki yuzeylere
+    isinlar ayni yukseklik ve aciyla gelir, odak ve WFNO degismez (fiziksel boy kisalir).
+    Hedef yuzeyin kendi kalinligi de toplama katilmaz; o zaten hedef ortamindadir."""
+    LDE = system.LDE
+    geo = sum(float(LDE.GetSurfaceAt(i).Thickness) for i in range(ilk, son + 1))
+    uyari = []
+    camli = [i for i in range(ilk, son + 1) if str(LDE.GetSurfaceAt(i).Material).strip()]
+    # Gucu olan (egrilikli) bir cam yuzeyi silinirse hicbir kalinlik onu telafi edemez
+    for i in range(ilk, son + 1):
+        srf = LDE.GetSurfaceAt(i)
+        cam_kom = bool(str(srf.Material).strip()) or (i - 1 in camli)
+        if cam_kom and not _duz_mu(srf):
+            uyari.append('UYARI: silinen S%d egrilikli (R = %g): optik gucu olan eleman silindi, birinci derece '
+                         'ozellikler (odak, WFNO) korunamaz.' % (i, float(srf.Radius)))
+    if not esdeger_hava:
+        return geo, 'geometrik mesafe korundu', uyari
+    n_h = _indis(system, Z, hedef)
+    es = n_h * sum(float(LDE.GetSurfaceAt(i).Thickness) / _indis(system, Z, i) for i in range(ilk, son + 1))
+    return es, ('esdeger hava kalinligi t/n: %.4f (geometrik toplam %.4f); odak ve WFNO korunur'
+                % (es, geo)), uyari
+
+
+def hazirla(system, Z, kaplama_ata=None, yaz=print, ded_son=0, esdeger_hava=True):
     """Sistemi Narcissus analizine hazirlar (yerinde). Donen: yapilanlarin listesi.
     ded_son: dedektor tarafinin (dewar penceresi, filtre vb.) son yuzeyi, LDE numarasi.
     Stop'tan sonra kalan S(stop+1)..S(ded_son) de silinir, kalinliklari stop'a eklenir.
     0: yalnizca stop'tan onceki yuzeyler silinir.
+    esdeger_hava: silinen yuzeylerin kalinliklari t/n (esdeger hava) olarak eklenir; boylece camlarin
+    (pencere, filtre) silinmesi sistemi defokus etmez, WFNO korunur. False: geometrik toplam (boy korunur).
     Duzeltilemeyen durumda NarcissusHata verir."""
     LDE = system.LDE
     islem = []
@@ -462,24 +508,21 @@ def hazirla(system, Z, kaplama_ata=None, yaz=print, ded_son=0):
         if ded_son >= nsur(system) - 1:
             raise NarcissusHata('Dedektor tarafinin son yuzeyi (S%d) gecersiz: sistemde %d yuzey var.'
                                 % (ded_son, nsur(system) + 1))
-        ek = sum(float(LDE.GetSurfaceAt(i).Thickness) for i in range(stop + 1, ded_son + 1))
+        ek, nasil, uyari = _silinen_mesafe(system, Z, stop, stop + 1, ded_son, esdeger_hava)
         silinen = [_yuzey_adi(LDE.GetSurfaceAt(i), i) for i in range(stop + 1, ded_son + 1)]
         LDE.RemoveSurfacesAt(stop + 1, ded_son - stop)
         _kalinlik_ekle(system, stop, ek)
-        islem.append('Durak ile dedektor tarafinin son yuzeyi arasindaki %d yuzey silindi (%s); kalinliklari '
-                     'durak yuzeyine eklendi (%.4f, geometrik mesafe korundu).' % (ded_son - stop, ', '.join(silinen), ek))
+        islem.append('Durak ile dedektor tarafinin son yuzeyi arasindaki %d yuzey silindi (%s); durak yuzeyine '
+                     '%.4f eklendi (%s).' % (ded_son - stop, ', '.join(silinen), ek, nasil))
+        islem.extend(uyari)
     if stop > 1:
-        silinen = []
-        ek = 0.0
-        for i in range(1, stop):
-            srf = LDE.GetSurfaceAt(i)
-            ek += float(srf.Thickness)
-            silinen.append('S%d %s%s' % (i, str(srf.Material).strip() or 'hava',
-                                         (' "%s"' % str(srf.Comment).strip()) if str(srf.Comment).strip() else ''))
+        ek, nasil, uyari = _silinen_mesafe(system, Z, 0, 1, stop - 1, esdeger_hava)
+        silinen = [_yuzey_adi(LDE.GetSurfaceAt(i), i) for i in range(1, stop)]
         LDE.RemoveSurfacesAt(1, stop - 1)
         LDE.GetSurfaceAt(0).Thickness = t0 + ek
         islem.append('Dedektor ile soguk durak arasindaki %d yuzey silindi (%s). Obje kalinligi %.4f -> %.4f '
-                     '(geometrik mesafe korundu).' % (stop - 1, ', '.join(silinen), t0, t0 + ek))
+                     '(%s).' % (stop - 1, ', '.join(silinen), t0, t0 + ek, nasil))
+        islem.extend(uyari)
         if int(LDE.StopSurface) != 1:
             raise NarcissusHata('Silme sonrasi stop yuzeyi 1 olmadi (stop = %d).' % int(LDE.StopSurface))
 
@@ -650,7 +693,8 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
                 with SistemAc(app, nominal) as s:
                     s.SaveAs(tek)
             with SistemAc(app, tek) as s:
-                satirlar = hazirla(s, Z, ayar.get('kaplamaAta') or None, yaz, ayar.get('dedektorSonYuzey') or 0)
+                satirlar = hazirla(s, Z, ayar.get('kaplamaAta') or None, yaz, ayar.get('dedektorSonYuzey') or 0,
+                                   bool(ayar.get('esdegerHava', True)))
                 s.SaveAs(narc)
             ghost_uret(app, Z, narc, klasor, ayar.get('ghostKaplama') or 'I.99',
                        bool(ayar.get('aperturCevir', True)), yaz)
