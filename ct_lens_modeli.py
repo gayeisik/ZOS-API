@@ -1,0 +1,1123 @@
+"""
+TOMOGRAFİDEN 3D MODEL, ÖLÇÜM VE LENS TAHMİNİ (Python)
+
+NE YAPAR
+  1. Tomografi (X-ışını CT) kesitlerinden objektifin TAMAMINI 3D yapar: cam ve
+     mekanik parçalar yoğunluklarına göre ayrılır, birbirine değmeyen her parça
+     ayrı renkte gösterilir ve STL olarak kaydedilebilir.
+  2. Boyunu bildiğiniz bir elemanda iki nokta seçersiniz (referans); ölçek
+     buradan bulunur ve diğer bütün ölçüler mm'ye çevrilir.
+  3. İstenen her yerde iki nokta arası ölçü alınır (kesitte veya 3D'de).
+  4. Merceklere birer kez tıklanınca R1, R2, merkez kalınlığı, çap ve hava
+     aralıkları hesaplanır; temiz (idealleştirilmiş) 3D mercek modeli üretilir.
+
+KURULUM
+  pip install numpy scipy scikit-image matplotlib pyvista tifffile imageio pydicom
+
+ÇALIŞTIRMA
+  python ct_lens_modeli.py                 dosya/klasör seçme penceresi açılır
+  python ct_lens_modeli.py demo            ölçüleri bilinen sentetik objektif
+  python ct_lens_modeli.py KLASOR          tif/png/jpg/bmp/dcm kesit klasörü
+  python ct_lens_modeli.py goruntu.png     tek kesit (3D yalnızca mercek modeli olur)
+  python ct_lens_modeli.py v.raw --raw-boyut 1000 1000 800 --raw-tip uint16
+  Seçenekler: --voksel, --oran, --kucult, --esikler, --cikti  (açıklama için --help)
+
+KULLANIM (kesit penceresi)
+  Referans  : "Bilinen boy" kutusuna mm değerini yazıp Enter'a basın, "Referans"a
+              basın, elemanın iki ucuna tıklayın. Noktalar en yakın kenara oturtulur.
+  Ölç       : iki uca tıklayın; sonuç mm olarak yazılır.
+  Mercekler : her merceğin ORTASINA (optik eksen yakınına) birer kez tıklayın,
+              "Hesapla"ya basın. Kesit optik eksenden geçmelidir. Yapıştırılmış
+              merceklerde her eleman için ayrı tıklayın.
+  Mercek ref: ölçek, hesaplanmış bir mercekten de alınabilir: "1:D=20", "1:CT=5",
+              "2:R1=22" yazıp Enter (en hassas yöntem).
+  3D        : tüm parçaları açar.  STL/CSV: sonuçları kaydeder.
+KULLANIM (3D pencere)
+  Sol tuş döndürür, tekerlek yakınlaştırır. Yüzeye SAĞ TIK nokta seçer; her iki
+  noktada bir ölçü çıkar. 'k': son ölçüyü referans yapar (Bilinen boy ile).
+  'x': kesmeyi açar/kapatır, 'y': kesme yönünü değiştirir, alttaki çubuk
+  kesiti kaydırır. Kesim yüzünde de nokta seçilebilir. 'q': kapatır.
+
+SINIRLAR
+  - 3D parçalar ÜÇGEN AĞDIR (STL). CAD programında açılır ama ölçüsü düzenlenebilir
+    parametrik CAD (STEP) modeli değildir.
+  - Aynı yoğunlukta ve birbirine değen parçalar tek parça görünür (ör. alüminyum
+    yuva + ara halka, bazen alüminyum + cam). Ölçü almak yine mümkündür.
+  - Tek ölçek kullanılır; kesit aralığı piksel boyundan farklıysa oranı --voksel
+    ile (yalnızca oran biliniyorsa --oran 1 1 2) girilmelidir, yoksa eksen yönündeki ölçüler yanlış olur.
+  - Cam türü/kırılma indisi CT'den belirlenemez. Asferik katsayı hesaplanmaz.
+"""
+import argparse
+import csv
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+from scipy import ndimage as ndi
+
+KESIT_SAYISI = 8         # mercek ölçümünde eksenden geçen kesit sayısı
+YUMUSATMA = 1.0          # piksel
+GRI_TOLERANS = 0.18      # mercek içinde izin verilen bağıl gri sapması
+FIT_ORANI = 0.93         # yüzeyin fit edilen kısmı (pah dışarıda kalır)
+AG_BOYUTU = 256          # 3D ağ için hacmin en büyük kenarı (voksel)
+EN_KUCUK_PARCA = 300     # bundan küçük parçalar (voksel, küçültülmüş hacimde) atılır
+RENKLER = ["#3378d9", "#ed8c24", "#33a673", "#bf59a6", "#8c73cc", "#ccA626"]
+
+
+# ==================== VERİ OKUMA ====================
+def _gri(g):
+    g = np.asarray(g)
+    if g.ndim == 3 and g.shape[2] in (3, 4):
+        g = g[..., :3].mean(axis=2).astype(np.float32)
+    elif g.ndim == 3 and g.shape[2] == 2:
+        g = g[..., 0]
+    if g.ndim != 2:
+        raise ValueError(f"Beklenmeyen görüntü boyutu: {g.shape}")
+    return g
+
+
+def _dicom_oku(dosyalar):
+    import pydicom
+    ds = [pydicom.dcmread(f) for f in dosyalar]
+    ilk = ds[0]
+    vox = None
+    if len(ds) == 1 and int(getattr(ilk, "NumberOfFrames", 1) or 1) > 1:
+        V = ilk.pixel_array                                   # tek dosyada tüm kesitler
+        dz = getattr(ilk, "SpacingBetweenSlices", None) or getattr(ilk, "SliceThickness", None)
+    else:
+        if len(ds) > 1 and all(hasattr(d, "ImagePositionPatient") and
+                               hasattr(d, "ImageOrientationPatient") for d in ds):
+            yon = np.array(ilk.ImageOrientationPatient, float)
+            n = np.cross(yon[:3], yon[3:])
+            konum = np.array([np.dot(n, np.array(d.ImagePositionPatient, float)) for d in ds])
+            s = np.argsort(konum)
+            ds = [ds[i] for i in s]
+            dz = float(np.median(np.diff(konum[s])))
+        else:
+            ds.sort(key=lambda d: int(getattr(d, "InstanceNumber", 0) or 0))
+            dz = getattr(ilk, "SpacingBetweenSlices", None) or getattr(ilk, "SliceThickness", None)
+        V = np.stack([d.pixel_array * float(getattr(d, "RescaleSlope", 1) or 1)
+                      + float(getattr(d, "RescaleIntercept", 0) or 0) for d in ds]).astype(np.float32)
+    ps = getattr(ilk, "PixelSpacing", None) or getattr(ilk, "ImagerPixelSpacing", None)
+    if ps is not None:
+        dz = float(dz) if dz else float(ps[0])
+        vox = [float(ps[1]), float(ps[0]), dz]
+    return V, vox
+
+
+def veri_oku(yol, raw_boyut=None, raw_tip="uint16", kucult=1):
+    """Hacmi [kesit, satır, sütun] olarak ve biliniyorsa voksel boyunu (x, y, z mm) döndürür."""
+    import imageio.v3 as iio
+    yol, vox, a = Path(yol), None, kucult
+    if yol.is_dir():
+        uygun = {".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp", ".dcm", ".ima"}
+        dosyalar = [f for f in yol.iterdir() if f.suffix.lower() in uygun]
+        if not dosyalar:
+            raise SystemExit(f"Klasörde uygun görüntü bulunamadı: {yol}")
+        if len({f.suffix.lower() for f in dosyalar}) > 1:
+            raise SystemExit("Klasörde farklı türde görüntüler var; yalnızca kesitleri bırakın.")
+        dosyalar.sort(key=lambda f: [int(t) if t.isdigit() else t
+                                     for t in re.split(r"(\d+)", f.name.lower())])
+        if dosyalar[0].suffix.lower() in (".dcm", ".ima"):
+            V, vox = _dicom_oku(dosyalar)
+        else:
+            V = None
+            for i, f in enumerate(dosyalar):
+                g = _gri(iio.imread(f))
+                if V is None:
+                    V = np.empty((len(dosyalar),) + g.shape, g.dtype)
+                if g.shape != V.shape[1:]:
+                    raise SystemExit(f"Kesit boyutları farklı: {f.name}")
+                V[i] = g
+    elif yol.is_file():
+        uz = yol.suffix.lower()
+        if uz in (".raw", ".vol"):
+            if not raw_boyut:
+                raise SystemExit(".raw/.vol için --raw-boyut NX NY NZ girin.")
+            nx, ny, nz = raw_boyut
+            V = np.fromfile(yol, dtype=np.dtype(raw_tip).newbyteorder("<"))
+            if V.size != nx * ny * nz:
+                raise SystemExit("Dosya boyu --raw-boyut / --raw-tip ile uyuşmuyor.")
+            V = V.reshape(nz, ny, nx)
+        elif uz in (".dcm", ".ima"):
+            V, vox = _dicom_oku([yol])
+        elif uz in (".tif", ".tiff"):
+            import tifffile
+            V = tifffile.imread(yol)
+            if V.ndim == 3 and V.shape[2] in (3, 4):
+                V = _gri(V)
+        else:
+            V = _gri(iio.imread(yol))
+    else:
+        raise SystemExit(f"Bulunamadı: {yol}")
+    if V.ndim == 2:
+        V = V[None]
+    if a > 1:
+        V = _blok_ortalama(V, (1 if V.shape[0] == 1 else a, a, a)).astype(np.float32)
+        vox = [v * a for v in vox] if vox else None
+    return V, vox
+
+
+def _blok_ortalama(V, adim):
+    if max(adim) == 1:
+        return V.astype(np.float32)
+    n = [s // d for s, d in zip(V.shape, adim)]
+    dz, dy, dx = adim
+    out = np.empty(n, np.float32)
+    for k in range(n[0]):
+        p = V[k * dz:(k + 1) * dz, :n[1] * dy, :n[2] * dx].astype(np.float32).mean(axis=0)
+        out[k] = p.reshape(n[1], dy, n[2], dx).mean(axis=(1, 3))
+    return out
+
+
+# ==================== PARÇALARA AYIRMA VE 3D AĞ ====================
+def esik_bul(W):
+    """Hava | cam/hafif malzeme | metal ayrımı için iki eşik."""
+    from skimage.filters import threshold_multiotsu
+    x = W.ravel()[::max(1, W.size // 2_000_000)]
+    alt, ust = np.percentile(x, [0.1, 99.9])
+    return [float(t) for t in threshold_multiotsu(np.clip(x, alt, ust), classes=3, nbins=256)]
+
+
+def parcalara_ayir(V, oran, esikler=None, en_buyuk=AG_BOYUTU):
+    """Bağlı her parçanın üçgen ağını çıkarır. Koordinatlar piksel (x, y, z)."""
+    import pyvista as pv
+    from skimage.measure import marching_cubes
+    boy = np.array(V.shape) * oran[::-1]
+    a = max(1.0, boy.max() / en_buyuk)
+    adim = tuple(int(max(1, round(a / o))) for o in oran[::-1])
+    W = _blok_ortalama(V, adim)
+    aralik = np.array(adim) * oran[::-1]                        # z, y, x
+    kayma = (np.array(adim) - 1) / 2 * oran[::-1]
+    W = ndi.gaussian_filter(W, 0.6)
+    if not esikler:
+        esikler = esik_bul(W)
+    t = sorted(esikler)
+    hava = float(np.median(W[W < t[0]]))
+    W = np.pad(W, 2, constant_values=hava)
+    kayma = kayma - 2 * aralik
+
+    parcalar = []
+    if len(t) > 1:
+        metal = W >= t[1]
+        # Metal kenarındaki kısmi vokseller "cam kabuk" gibi görünmesin
+        yakin = ndi.binary_dilation(metal, iterations=2)
+        cam = ndi.binary_opening((W >= t[0]) & ~yakin)
+        siniflar = [("hafif", cam, metal), ("metal", metal, None)]
+    else:
+        siniflar = [("kati", W >= t[0], None)]
+    for tur, maske, haric in siniflar:
+        etiket, n = ndi.label(maske)
+        if n == 0:
+            continue
+        sayi = np.bincount(etiket.ravel())
+        kutu = ndi.find_objects(etiket)
+        for i in np.argsort(sayi[1:])[::-1] + 1:
+            if sayi[i] < EN_KUCUK_PARCA:
+                break
+            dilim = tuple(slice(max(0, s.start - 3), s.stop + 3) for s in kutu[i - 1])
+            bolge = ndi.binary_dilation(etiket[dilim] == i, iterations=2)
+            if haric is not None:
+                bolge &= ~haric[dilim]
+            w = np.where(bolge, W[dilim], hava)
+            ic = np.median(W[dilim][etiket[dilim] == i])
+            try:                                                # yüzey: hava ile parçanın tam ortası
+                v, f, _, _ = marching_cubes(w, (hava + ic) / 2)
+            except ValueError:
+                continue
+            v = (v + [s.start for s in dilim]) * aralik + kayma
+            ag = pv.PolyData(v[:, ::-1].astype(np.float32),
+                             np.c_[np.full(len(f), 3), f[:, ::-1]].ravel())
+            parcalar.append(dict(tur=tur, ag=ag, gri=float(ic), boy=np.ptp(v, axis=0)[::-1],
+                                 hacim=abs(ag.volume),
+                                 maske=etiket[dilim] == i, bas=[q.start for q in dilim]))
+    parcalar.sort(key=lambda p: -p["hacim"])
+    for i, p in enumerate(parcalar, 1):
+        p["no"] = i
+    izgara = pv.ImageData(dimensions=W.shape[::-1], spacing=aralik[::-1], origin=kayma[::-1])
+    izgara["gri"] = W.ravel()
+    return parcalar, izgara, t
+
+
+# ==================== ÖLÇÜ ALMA ====================
+def ornekle(V, oran, P):
+    """P: (..., 3) x, y, z piksel koordinatları. Hacim dışı = en düşük gri."""
+    k = [P[..., 2] / oran[2], P[..., 1] / oran[1], P[..., 0] / oran[0]]
+    if V.shape[0] == 1:
+        k[0] = np.zeros_like(k[1])
+    s = ndi.map_coordinates(V, k, output=np.float32, order=1, cval=np.nan)
+    bos = np.isnan(s)
+    if bos.any():
+        s[bos] = 0 if bos.all() else np.nanmin(s)
+    return s
+
+
+def kenara_oturt(V, oran, p1, p2, arama=8):
+    """İki ucu, aralarındaki doğru boyunca en yakın belirgin kenara taşır (piksel altı)."""
+    p1, p2 = np.asarray(p1, float), np.asarray(p2, float)
+    L = np.linalg.norm(p2 - p1)
+    if L < 3:
+        return p1, p2, (False, False)
+    d, ad = (p2 - p1) / L, 0.25
+    ara = min(arama, 0.45 * L)
+    t = np.arange(-arama - 4, L + arama + 4, ad)
+    p = ndi.gaussian_filter1d(ornekle(V, oran, p1 + t[:, None] * d).astype(float), 1.0 / ad)
+    g = np.abs(np.gradient(p))
+    sonuc, oldu = [], []
+    for t0, ic in ((0.0, 1), (L, -1)):
+        m = (t >= t0 - (arama if ic > 0 else ara)) & (t <= t0 + (ara if ic > 0 else arama))
+        i = np.where(m)[0][1:-1]
+        tepe = [j for j in i if g[j] >= g[j - 1] and g[j] > g[j + 1] and g[j] >= 0.5 * g[i].max()]
+        if not tepe or g[i].max() < 0.1 * g.max():
+            sonuc.append(t0); oldu.append(False); continue
+        j = min(tepe, key=lambda q: abs(t[q] - t0))
+        b = g[j - 1] - 2 * g[j] + g[j + 1]
+        sonuc.append(t[j] + (0.5 * (g[j - 1] - g[j + 1]) / b if b else 0) * ad)
+        oldu.append(True)
+    return p1 + sonuc[0] * d, p1 + sonuc[1] * d, tuple(oldu)
+
+
+# ==================== MERCEK ÖLÇÜMÜ ====================
+class OlcumHatasi(Exception):
+    pass
+
+
+def _dikler(d, tek):
+    if tek:
+        return np.array([-d[1], d[0], 0.0]), np.zeros(3)
+    yard = np.eye(3)[np.argmin(np.abs(d))]
+    u = np.cross(yard, d)
+    u /= np.linalg.norm(u)
+    return u, np.cross(d, u)
+
+
+def kesit_al(V, oran, p, d, aci):
+    """Ekseni içeren kesit: satırlar r, sütunlar z (1 piksel adım)."""
+    u, v = _dikler(d, V.shape[0] == 1)
+    n = np.cos(aci) * u + np.sin(aci) * v
+    ust = (np.array(V.shape[::-1]) - 1) * oran
+    kose = np.array([[x, y, z] for x in (0, ust[0]) for y in (0, ust[1]) for z in (0, ust[2])]) - p
+    z = np.arange(np.floor((kose @ d).min()), np.ceil((kose @ d).max()) + 1)
+    rm = int(np.ceil(np.abs(kose @ n).max()))
+    r = np.arange(-rm, rm + 1.0)
+    return ornekle(V, oran, p + z[None, :, None] * d + r[:, None, None] * n), r, z
+
+
+def _aralik(satir, g, tol, onceki):
+    """Önceki satırın aralığıyla en çok örtüşen, gri değeri uygun kesintisiz aralık."""
+    m = np.abs(satir - g) <= tol
+    f = np.diff(np.r_[0, m.astype(np.int8), 0])
+    a, b = np.where(f == 1)[0], np.where(f == -1)[0] - 1
+    A, B = [], []
+    for x, y in zip(a, b):                                       # 1-2 piksellik gürültü delikleri
+        if A and x - B[-1] <= 3 and np.all(np.abs(satir[B[-1] + 1:x] - g) <= 2 * tol):
+            B[-1] = y
+        else:
+            A.append(x); B.append(y)
+    if not A:
+        return None
+    ort = np.minimum(B, onceki[1]) - np.maximum(A, onceki[0])
+    i = int(np.argmax(ort))
+    return None if ort[i] < 0 else [A[i], B[i]]
+
+
+def _kenar(p, i, yon, g, zemin, eks):
+    """i'den dışa doğru, mercek ile karşılaşılan İLK malzemenin gri ortasını geçen nokta."""
+    idx = i + yon * np.arange(7)
+    idx = idx[(idx >= 0) & (idx < len(p))]
+    d = p[idx] - g
+    ilk = np.where(np.abs(d) > 0.15 * abs(g))[0]
+    ilk = ilk[0] if len(ilk) else int(np.argmax(np.abs(d)))
+    fark = d * np.sign(d[ilk])
+    e, dar = ilk, False
+    for n in range(ilk + 1, len(fark)):
+        if fark[n] > fark[e]:
+            e = n
+        elif fark[n] < fark[e] - 0.05 * abs(g):
+            dar = True
+            break
+    yarim = fark[e] / 2
+    # Dar hava aralığı bulanıklıktan tam karanlık görünmez; hava grisi esas alınır
+    tamam = fark[e] > 0.1 * abs(g)
+    if dar and d[ilk] < 0:
+        if fark[e] > 0.55 * (g - zemin):
+            yarim = (g - zemin) / 2
+        else:                                                    # aralık çözünürlüğün altında
+            tamam = False
+    j = np.where(fark[:e + 1] >= yarim)[0]
+    if not len(j) or j[0] == 0:
+        return eks[idx[0]], tamam
+    j = j[0]
+    w = (yarim - fark[j - 1]) / (fark[j] - fark[j - 1])
+    return eks[idx[j - 1]] + w * (eks[idx[j]] - eks[idx[j - 1]]), tamam
+
+
+def kure_z(p, r):
+    """z(r) = z0 + t r + c r^2 / (1 + sqrt(1 - c^2 r^2))"""
+    return p[0] + p[1] * r + p[2] * r**2 / (1 + np.sqrt(np.maximum(1 - p[2]**2 * r**2, 1e-6)))
+
+
+def kure_fit(r, z, yari):
+    def J(p):
+        k = np.sqrt(np.maximum(1 - p[2]**2 * r**2, 1e-6))
+        return np.c_[np.ones_like(r), r, r**2 / (k * (1 + k))]
+    q = np.polyfit(r, z, 2)
+    p = np.array([q[2], q[1], 2 * q[0]])
+    ok, cmax = np.ones(len(r), bool), 0.98 / np.abs(r).max()
+    for _ in range(25):
+        dp = np.linalg.lstsq(J(p)[ok], (z - kure_z(p, r))[ok], rcond=None)[0]
+        p = p + dp
+        p[2] = np.clip(p[2], -cmax, cmax)
+        e = z - kure_z(p, r)
+        s = 1.4826 * np.median(np.abs(e - np.median(e[ok])))
+        yeni = np.abs(e) <= max(3.5 * s, 0.15)
+        if yeni.sum() < 8:
+            yeni = ok
+        bitti = np.array_equal(yeni, ok) and np.abs(dp).max() < 1e-9
+        ok = yeni
+        if bitti:
+            break
+    j, e = J(p)[ok], (z - kure_z(p, r))[ok]
+    s2 = (e**2).sum() / max(1, ok.sum() - 3)
+    C = np.linalg.inv(j.T @ j) * s2
+    # Asferiklik: küreyle açıklanamayan r^4 bileşeni (piksel)
+    q4 = (r[ok] / yari)**4
+    q4 = q4 - j @ np.linalg.lstsq(j, q4, rcond=None)[0]
+    kk = q4 @ q4
+    # x2: komşu satırların hataları bağımsız değil
+    return dict(p=p, zs=2 * np.sqrt(C[0, 0]), cs=2 * np.sqrt(C[2, 2]),
+                asf=(q4 @ e) / kk * np.ptp(q4), asf_s=2 * np.sqrt(s2 / kk) * np.ptp(q4))
+
+
+def _tek_mercek(S, r, z, j0, g0, tol, zemin, no):
+    i0, (nr, nz) = int(np.argmin(np.abs(r))), S.shape
+    zs, uc, uc_ok = np.full((nr, 2), np.nan), [0.0, 0.0], [False, False]
+    bas = _aralik(S[i0], g0, tol, [j0, j0])
+    if bas is None:
+        raise OlcumHatasi(f"Mercek {no}: tıklanan yerde homojen cam bölgesi bulunamadı.")
+    for y, yon in enumerate((-1, 1)):
+        g, ab, donuk, sizma = g0, list(bas), [False, False], 0
+        i = i0 + y
+        son = i0
+        while 0 <= i < nr:
+            yeni = _aralik(S[i], g, tol, ab)
+            if yeni is None:
+                break
+            for t in (0, 1):            # komşu parçaya (yuva, ara halka) sızan taraf dondurulur
+                if abs(yeni[t] - ab[t]) > 6 or yeni[t] in (0, nz - 1):
+                    donuk[t] = True
+            if all(donuk):                                       # iki yüzey birden bitti: mercek kenarı
+                break
+            sizma += any(donuk)
+            yeni = [ab[t] if donuk[t] else yeni[t] for t in (0, 1)]
+            if yeni[1] - yeni[0] < 2:
+                break
+            ab, son = yeni, i
+            for t in (0, 1):
+                if not donuk[t]:
+                    zs[i, t] = _kenar(S[i], ab[t], 2 * t - 1, g, zemin, z)[0]
+            # merkez-kenar gri değişimini (beam hardening) takip et
+            g = 0.95 * g + 0.05 * np.clip(np.median(S[i, ab[0]:ab[1] + 1]), g0 - tol, g0 + tol)
+            i += yon
+        jm = int(round(sum(ab) / 2))
+        uc[y], uc_ok[y] = _kenar(S[:, max(0, jm - 1):jm + 2].mean(axis=1), son, yon, g, zemin, r)
+        uc_ok[y] = uc_ok[y] and sizma <= 5         # son satırlardaki bulanıklık sızma sayılmaz
+    yari = FIT_ORANI * min(abs(uc[0]), abs(uc[1]))
+    yuzey = []
+    for t in (0, 1):
+        ok = (np.abs(r) <= yari) & np.isfinite(zs[:, t])
+        if ok.sum() < 8:
+            raise OlcumHatasi(f"Mercek {no}: yüzey {t + 1} için yeterli nokta yok.")
+        yuzey.append(kure_fit(r[ok], zs[ok, t], yari))
+    return dict(gri=g0, uc=uc, D=uc[1] - uc[0], cap_ok=all(uc_ok), y=yuzey)
+
+
+def _kesit_olc(S, r, z, ztik):
+    S = ndi.gaussian_filter(S.astype(float), YUMUSATMA)
+    i0 = int(np.argmin(np.abs(r)))
+    j0 = [int(np.argmin(np.abs(z - t))) for t in ztik]
+    gri = [float(np.median(S[max(0, i0 - 4):i0 + 5, max(0, j - 2):j + 3])) for j in j0]
+    zemin = float(np.percentile(S, 2))
+    out = []
+    for k in range(len(j0)):
+        tol = GRI_TOLERANS * abs(gri[k] - zemin)
+        for j in (k - 1, k + 1):                                 # yapıştırılmış komşudan ayır
+            if 0 <= j < len(j0):
+                a, b = sorted((j0[k], j0[j]))
+                ara = S[max(0, i0 - 2):i0 + 3, a:b + 1].mean(axis=0).min()
+                if ara < zemin + 0.7 * (min(gri[k], gri[j]) - zemin):
+                    continue                                     # arada hava var
+                fark = abs(gri[k] - gri[j])
+                if fark > 0.04 * abs(gri[k] - zemin):
+                    tol = min(tol, 0.45 * fark)
+        out.append(_tek_mercek(S, r, z, j0[k], gri[k], tol, zemin, k + 1))
+    return out
+
+
+def mercekleri_olc(V, oran, tiklar, eksen="z"):
+    """tiklar: her mercek için eksene yakın bir (x, y, z) noktası (piksel).
+    Optik eksen tıklamalardan başlatılır, mercek kenarlarından yinelemeyle düzeltilir."""
+    T, tek = np.asarray(tiklar, float).reshape(-1, 3), V.shape[0] == 1
+    p = T.mean(axis=0)
+    if len(T) > 1 and np.ptp(T, axis=0).max() > 5:
+        d = np.linalg.svd(T - p)[2][0]
+    else:
+        d = np.eye(3)["xyz".index(eksen)]
+    if d[np.argmax(np.abs(d))] < 0:
+        d = -d
+    T = T[np.argsort((T - p) @ d)]
+    acilar = [0.0] if tek else np.arange(KESIT_SAYISI) * np.pi / KESIT_SAYISI
+    ztik = (T - p) @ d
+    for tur in range(8):
+        kesitler = [kesit_al(V, oran, p, d, a) for a in acilar]
+        olcum = [_kesit_olc(*k, ztik) for k in kesitler]
+        A, b = [], []
+        for a, o in zip(acilar, olcum):
+            for m in o:
+                if m["cap_ok"]:
+                    zk = (m["y"][0]["p"][0] + m["y"][1]["p"][0]) / 2
+                    A.append(np.r_[np.cos(a) * np.array([1, zk]), np.sin(a) * np.array([1, zk])])
+                    b.append(sum(m["uc"]) / 2)
+        sut = [0, 1] if tek else [0, 1, 2, 3]
+        zk = np.array([q[1] if tek else np.hypot(q[1], q[3]) * np.sign(q[1] + q[3]) for q in A])
+        if len(T) < 2 or not len(zk) or np.ptp(zk) < 5:
+            sut = sut[::2]                                       # eğim güvenilmez, yalnız kaydır
+        x = np.zeros(4)
+        if len(A) >= len(sut) and np.linalg.matrix_rank(np.array(A)[:, sut]) == len(sut):
+            x[sut] = np.linalg.lstsq(np.array(A)[:, sut], np.array(b), rcond=None)[0]
+        uzunluk = max(1.0, np.ptp(ztik) + 50)
+        if tur == 7 or np.hypot(x[0], x[2]) < 0.05 and np.hypot(x[1], x[3]) * uzunluk < 0.1:
+            break
+        u, v = _dikler(d, tek)
+        p = p + x[0] * u + x[2] * v
+        d = d + x[1] * u + x[3] * v
+        d /= np.linalg.norm(d)
+        ztik = np.array([np.mean([(o[k]["y"][0]["p"][0] + o[k]["y"][1]["p"][0]) / 2 for o in olcum])
+                         for k in range(len(T))])
+    M = []
+    for k in range(len(T)):
+        o = [q[k] for q in olcum]
+        P = np.array([[y["p"] for y in m["y"]] for m in o])       # kesit, yüzey, (z0 t c)
+        asf = np.array([[y["asf"] for y in m["y"]] for m in o])
+        D = np.array([m["D"] for m in o if m["cap_ok"]] or [m["D"] for m in o])
+        cap_ok = np.mean([m["cap_ok"] for m in o]) >= 0.5
+        if len(o) > 1:
+            cs, cts = P[:, :, 2].std(axis=0, ddof=1), (P[:, 1, 0] - P[:, 0, 0]).std(ddof=1)
+            Ds = max(D.std(ddof=1) if len(D) > 1 else 0, 0.2)
+            asf_s = asf.std(axis=0, ddof=1)
+        else:
+            y = o[0]["y"]
+            cs, cts, Ds = np.array([q["cs"] for q in y]), np.hypot(y[0]["zs"], y[1]["zs"]), 0.5
+            asf_s = np.array([q["asf_s"] for q in y])
+        M.append(dict(c=P[:, :, 2].mean(axis=0), z=P[:, :, 0].mean(axis=0), cs=cs, cts=cts,
+                      D=float(np.median(D)), Ds=float(Ds), cap_ok=bool(cap_ok),
+                      gri=float(np.median([m["gri"] for m in o])),
+                      asf=np.abs(asf.mean(axis=0)) > np.maximum(0.3, 4 * asf_s)))
+    return M, dict(p=p, d=d, kesit=kesitler[0], olcum=olcum[0])
+
+
+def _yaricap(c, cs, olcek):
+    if abs(c) < 2 * cs:
+        return np.inf, np.nan                                     # düzlemden ayırt edilemiyor
+    return olcek / c, olcek * cs / c**2
+
+
+def mercek_tablosu(M, olcek):
+    """Mercek listesi ve Lens Data Editor sırasıyla yüzey listesi (R > 0: merkez sağda)."""
+    L, Y, atla = [], [], False
+    for k, m in enumerate(M):
+        R1, h1 = _yaricap(m["c"][0], m["cs"][0], olcek)
+        R2, h2 = _yaricap(m["c"][1], m["cs"][1], olcek)
+        notu = [f"S{i + 1} asferik olabilir" for i in (0, 1) if m["asf"][i]]
+        if not m["cap_ok"]:
+            notu.append("Çap belirsiz (komşu parçadan ayrılamadı)")
+        L.append(dict(No=k + 1, R1=R1, R1_hata=h1, R2=R2, R2_hata=h2,
+                      CT=(m["z"][1] - m["z"][0]) * olcek, CT_hata=m["cts"] * olcek,
+                      D=m["D"] * olcek, D_hata=m["Ds"] * olcek,
+                      z_on=(m["z"][0] - M[0]["z"][0]) * olcek, Gri=m["gri"], Not="; ".join(notu)))
+        l = L[-1]
+        if not atla:
+            Y.append(dict(R=R1, Kalinlik=l["CT"], YariCap=l["D"] / 2, Ortam=f"CAM {k + 1}"))
+        atla, bosluk = False, 0.0
+        if k + 1 < len(M):
+            s = M[k + 1]
+            g = s["z"][0] - m["z"][1]
+            h = min(m["D"], s["D"]) / 2
+            bosluk = g * olcek
+            atla = abs(g) < 1.5 and abs(g + (s["c"][0] - m["c"][1]) * h**2 / 2) < 2
+        if atla:                                                  # yapıştırılmış ortak yüzey
+            R = _yaricap((m["c"][1] + s["c"][0]) / 2, max(m["cs"][1], s["cs"][0]), olcek)[0]
+            Y.append(dict(R=R, Kalinlik=(s["z"][1] - s["z"][0]) * olcek,
+                          YariCap=max(m["D"], s["D"]) / 2 * olcek, Ortam=f"CAM {k + 2}"))
+        else:
+            Y.append(dict(R=R2, Kalinlik=bosluk, YariCap=l["D"] / 2, Ortam="HAVA"))
+    return L, Y
+
+
+def mercek_agi(m, eksen, dilim=120, n=40):
+    """Fit edilen mercekten kapalı üçgen ağ (piksel, hacimle aynı koordinatlarda)."""
+    import pyvista as pv
+    r = np.linspace(0, m["D"] / 2, n)
+    pr = np.r_[r, r[::-1]]
+    pz = np.r_[kure_z([m["z"][0], 0, m["c"][0]], r), kure_z([m["z"][1], 0, m["c"][1]], r[::-1])]
+    fi = np.arange(dilim) * 2 * np.pi / dilim
+    u, v = _dikler(eksen["d"], False)
+    nokta = [eksen["p"] + pz[0] * eksen["d"]]
+    for i in range(1, 2 * n - 1):
+        nokta.extend(eksen["p"] + pz[i] * eksen["d"]
+                     + pr[i] * (np.cos(fi)[:, None] * u + np.sin(fi)[:, None] * v))
+    nokta.append(eksen["p"] + pz[-1] * eksen["d"])
+    a = np.arange(dilim)
+    b = (a + 1) % dilim
+    yuz = [np.c_[np.zeros(dilim, int), 1 + b, 1 + a]]
+    for i in range(2 * n - 3):
+        s, t = 1 + i * dilim, 1 + (i + 1) * dilim
+        yuz += [np.c_[s + a, s + b, t + b], np.c_[s + a, t + b, t + a]]
+    s = 1 + (2 * n - 3) * dilim
+    yuz.append(np.c_[s + a, s + b, np.full(dilim, s + dilim)])
+    yuz = np.vstack(yuz)
+    return pv.PolyData(np.array(nokta), np.c_[np.full(len(yuz), 3), yuz].ravel())
+
+
+# ==================== PROJE: ölçek, ölçüler, kayıt ====================
+class Proje:
+    def __init__(self, V, vox=None, cikti=".", esikler=None):
+        self.V, self.cikti, self.esikler = V, Path(cikti), esikler
+        v = np.array(vox if vox is not None else [1, 1, 1], float)
+        self.oran = v / v[0]                    # tüm iç hesaplar x-piksel biriminde
+        self.olcek = float(v[0]) if vox is not None else None
+        self.olcek_kaynak = "voksel boyu" if vox is not None else None
+        self.bilinen_mm = None
+        self.olcumler, self.M, self.eksen, self._parca = [], None, None, None
+
+    @property
+    def birim(self):
+        return "mm" if self.olcek else "piksel"
+
+    def yaz(self, px):
+        return f"{px * self.olcek:.3f} mm" if self.olcek else f"{px:.1f} piksel"
+
+    def olcek_ayarla(self, mm, px, kaynak):
+        yeni = abs(mm) / px
+        s = f"Ölçek: {yeni:.6f} mm/piksel ({kaynak})"
+        if self.olcek:
+            s += f"; önceki ölçeğe ({self.olcek_kaynak}) göre fark %{100 * (yeni / self.olcek - 1):+.2f}"
+        self.olcek, self.olcek_kaynak = yeni, kaynak
+        print(s)
+        return s
+
+    def olc(self, p1, p2, oturt=True):
+        ok = (True, True)
+        if oturt:
+            p1, p2, ok = kenara_oturt(self.V, self.oran, p1, p2)
+        o = dict(p1=np.asarray(p1, float), p2=np.asarray(p2, float), ok=ok)
+        o["px"] = float(np.linalg.norm(o["p2"] - o["p1"]))
+        self.olcumler.append(o)
+        print(f"Ölçü {len(self.olcumler)}: {self.yaz(o['px'])}"
+              + ("" if all(ok) else "  (uyarı: kenar bulunamadı, tıklanan nokta kullanıldı)"))
+        return o
+
+    def referans(self, o):
+        if not self.bilinen_mm:
+            raise OlcumHatasi("Önce 'Bilinen boy' kutusuna mm değerini yazın.")
+        if o["px"] < 3:
+            raise OlcumHatasi("Referans noktaları birbirine çok yakın.")
+        return self.olcek_ayarla(self.bilinen_mm, o["px"], f"iki nokta = {self.bilinen_mm:g} mm")
+
+    def mercek_referansi(self, metin):
+        e = re.fullmatch(r"\s*(\d+)\s*:\s*(D|CT|R1|R2)\s*=\s*([-+\d.,]+)\s*", metin, re.I)
+        if not e:
+            raise OlcumHatasi("Biçim: 1:D=20  veya  1:CT=5  veya  2:R1=22")
+        k, ad, mm = int(e[1]) - 1, e[2].upper(), float(e[3].replace(",", "."))
+        if self.M is None or not 0 <= k < len(self.M):
+            raise OlcumHatasi("Önce mercekleri hesaplayın / mercek numarasını kontrol edin.")
+        m = self.M[k]
+        if ad == "D" and not m["cap_ok"]:
+            print("UYARI: bu merceğin çapı komşu parçadan net ayrılamadı; CT veya R daha güvenli.")
+        px = {"D": m["D"], "CT": m["z"][1] - m["z"][0],
+              "R1": 1 / abs(m["c"][0]), "R2": 1 / abs(m["c"][1])}[ad]
+        return self.olcek_ayarla(mm, px, f"mercek {k + 1} {ad} = {mm:g} mm")
+
+    def mercekler(self, tiklar, eksen="z"):
+        self.M, self.eksen = mercekleri_olc(self.V, self.oran, tiklar, eksen)
+        return self.M
+
+    def parcalar(self):
+        if self._parca is None:
+            if self.V.shape[0] < 3:
+                self._parca = ([], None, None)
+            else:
+                print("3D parçalar çıkarılıyor...")
+                self._parca = parcalara_ayir(self.V, self.oran, self.esikler)
+                print("Kullanılan gri eşikleri: " + ", ".join(f"{t:.0f}" for t in self._parca[2]))
+        return self._parca
+
+    def rapor(self):
+        if self.M is None:
+            return
+        L, Y = mercek_tablosu(self.M, self.olcek or 1.0)
+        yz = lambda v, h: "düz" if np.isinf(v) else f"{v:.3f}±{h:.3f}"
+        print(f"\nMERCEKLER ({self.birim})  [± ölçek hatasını içermez]")
+        print(f"{'No':>2} {'R1':>17} {'R2':>17} {'Kalınlık':>15} {'Çap':>15}")
+        for l in L:
+            print(f"{l['No']:>2} {yz(l['R1'], l['R1_hata']):>17} {yz(l['R2'], l['R2_hata']):>17} "
+                  f"{yz(l['CT'], l['CT_hata']):>15} {yz(l['D'], l['D_hata']):>15}  {l['Not']}")
+        print(f"\nYÜZEY LİSTESİ (LDE sırası, {self.birim})")
+        for i, y in enumerate(Y, 1):
+            print(f"{i:>2} R={y['R']:>10.3f}  t={y['Kalinlik']:>8.3f}  sd={y['YariCap']:>8.3f}  {y['Ortam']}")
+
+    def kaydet(self):
+        """CSV ve STL dosyaları. Ölçek yoksa birim piksel olur ve dosya adında belirtilir."""
+        k = self.cikti / "CT 3D ANALİZİ"
+        k.mkdir(parents=True, exist_ok=True)
+        s, b = self.olcek or 1.0, self.birim
+
+        def yaz(ad, satirlar):
+            if satirlar:
+                with open(k / f"{ad}_{b}.csv", "w", newline="", encoding="utf-8-sig") as f:
+                    w = csv.DictWriter(f, satirlar[0].keys())
+                    w.writeheader()
+                    w.writerows({a: (round(float(v), 4) if isinstance(v, (float, np.floating)) else v)
+                                 for a, v in r.items()} for r in satirlar)
+        yaz("Olcumler", [dict(No=i, Uzunluk=o["px"] * s, Kenara_oturdu=all(o["ok"]))
+                         for i, o in enumerate(self.olcumler, 1)])
+        for i, m in enumerate(self.M or [], 1):
+            ag = mercek_agi(m, self.eksen)
+            ag.points = ag.points * s
+            ag.save(str(k / f"Mercek_{i:02d}_{b}.stl"))
+        if self.M:
+            L, Y = mercek_tablosu(self.M, s)
+            yaz("Mercekler", L)
+            yaz("Yuzeyler", Y)
+        parcalar = self.parcalar()[0]
+        for p in parcalar:
+            ag = p["ag"].copy()
+            ag.points = ag.points * s
+            ag.save(str(k / f"Parca_{p['no']:02d}_{p['tur']}_{b}.stl"))
+        yaz("Parcalar", [dict(No=p["no"], Tur=p["tur"], Boy_x=p["boy"][0] * s, Boy_y=p["boy"][1] * s,
+                              Boy_z=p["boy"][2] * s, Hacim=p["hacim"] * s**3, Gri=p["gri"])
+                         for p in parcalar])
+        print(f"Kaydedildi: {k}")
+        return k
+
+
+# ==================== 3D PENCERE ====================
+def _mercek_mi(p, pr, izgara):
+    """Parça yalnızca hesaplanmış mercek(ler)den mi oluşuyor? (yuva ile bitişikse hayır)"""
+    hacim = 0.0
+    for m in pr.M or []:
+        n = (pr.eksen["p"] + m["z"].mean() * pr.eksen["d"] - izgara.origin) / izgara.spacing
+        i = np.round(n[::-1]).astype(int) - p["bas"]
+        if np.all(i >= 0) and np.all(i < p["maske"].shape) and p["maske"][tuple(i)]:
+            hacim += abs(mercek_agi(m, pr.eksen).volume)
+    return p["hacim"] < 1.3 * hacim
+
+
+def pencere_3d(pr, goster=True, kes=True, **ek):
+    import pyvista as pv
+    import vtk
+    parcalar, izgara, esik = pr.parcalar()
+    if not parcalar and not pr.M:
+        raise OlcumHatasi("Tek görüntüden mekanik 3D yapılamaz; önce mercekleri hesaplayın.")
+    pl = pv.Plotter(title="3D model", **ek)
+    pl.set_background("white")
+    aktorler, sinir = [], []
+    for p in parcalar:
+        # Hesaplanmış mercekler varsa ham cam yerine ideal mercek modeli gösterilir
+        if _mercek_mi(p, pr, izgara):
+            continue
+        metal = p["tur"] == "metal"
+        aktorler.append(pl.add_mesh(p["ag"], smooth_shading=True, specular=0.3, name=f"parca{p['no']}",
+                                    color=["#9aa3ad", "#c2b280", "#7f8fa6", "#b0a0a0"][p["no"] % 4] if metal
+                                    else RENKLER[p["no"] % len(RENKLER)]))
+        sinir.append(p["ag"].bounds)
+    for i, m in enumerate(pr.M or []):
+        ag = mercek_agi(m, pr.eksen)
+        aktorler.append(pl.add_mesh(ag, color=RENKLER[i % len(RENKLER)], specular=0.5, name=f"mercek{i}"))
+        sinir.append(ag.bounds)
+    b = np.array(sinir)
+    b = np.array([[b[:, 2 * i].min(), b[:, 2 * i + 1].max()] for i in range(3)])
+    duzlem, durum = vtk.vtkPlane(), dict(kes=False, nokta=[], yon=0)
+    merkez = pr.eksen["p"] if pr.eksen else b.mean(axis=1)
+    if pr.eksen:
+        merkez = merkez + ((b.mean(axis=1) - merkez) @ pr.eksen["d"]) * pr.eksen["d"]
+    yonler = [(1, -1), (0, -1), (2, -1)]                         # y, x, z ekseni; kameraya bakan taraf atılır
+    yer = [float(merkez[e]) for e, _ in yonler]
+
+    def kesme(deger=None):
+        e, isaret = yonler[durum["yon"]]
+        if deger is not None:
+            yer[durum["yon"]] = float(deger)
+        o, n = np.array(merkez, float), np.zeros(3)
+        o[e], n[e] = yer[durum["yon"]], isaret
+        duzlem.SetOrigin(o)
+        duzlem.SetNormal(-n)
+        pl.remove_actor("kesim", render=False)
+        if izgara is not None:                                   # kesim yüzünde gerçek CT grisi
+            y = izgara.slice(normal=n, origin=o).threshold(esik[0], scalars="gri")
+            if y.n_points:
+                pl.add_mesh(y, scalars="gri", cmap="gray", clim=[0, float(izgara["gri"].max())],
+                            lighting=False, show_scalar_bar=False, name="kesim", pickable=True,
+                            reset_camera=False, render=False)
+        pl.render()
+
+    def cubuk():
+        e = yonler[durum["yon"]][0]
+        pl.clear_slider_widgets()
+        pl.add_slider_widget(kesme, [b[e, 0], b[e, 1]], value=yer[durum["yon"]], title=f"Kesim {'xyz'[e]} (piksel)",
+                             pointa=(0.3, 0.07), pointb=(0.7, 0.07), color="black", style="modern")
+
+    def kes_degistir():
+        durum["kes"] = not durum["kes"]
+        for a in aktorler:
+            a.mapper.RemoveAllClippingPlanes()
+            if durum["kes"]:
+                a.mapper.AddClippingPlane(duzlem)
+        if durum["kes"]:
+            cubuk()
+            kesme()
+        else:
+            pl.clear_slider_widgets()
+            pl.remove_actor("kesim")
+        pl.render()
+
+    def yon_degistir():
+        if durum["kes"]:
+            durum["yon"] = (durum["yon"] + 1) % 3
+            cubuk()
+            kesme()
+
+    def yazi(s):
+        pl.add_text(s, position="upper_left", font_size=10, color="black", name="durum")
+
+    def etiketle():
+        for i, o in enumerate(pr.olcumler, 1):
+            pl.add_mesh(pv.Line(o["p1"], o["p2"]), color="red", line_width=4, name=f"cizgi{i}",
+                        pickable=False, reset_camera=False)
+            pl.add_point_labels([(o["p1"] + o["p2"]) / 2], [f"{i}: {pr.yaz(o['px'])}"], name=f"olcu{i}",
+                                font_size=16, text_color="red", shape_color="white", show_points=False,
+                                always_visible=True, reset_camera=False)
+
+    def sec(nokta, *_):
+        if nokta is None:
+            return
+        durum["nokta"].append(np.array(nokta, float))
+        if len(durum["nokta"]) == 2:
+            # Kesim yüzünden seçilen noktalar gerçek kenara oturtulur; dış yüzey zaten kenardadır
+            kesimde = durum["kes"] and all(
+                abs(np.dot(q - np.array(duzlem.GetOrigin()), duzlem.GetNormal())) < 0.5 for q in durum["nokta"])
+            pr.olc(*durum["nokta"], oturt=kesimde)
+            durum["nokta"] = []
+            etiketle()
+            yazi(f"Ölçü {len(pr.olcumler)}: {pr.yaz(pr.olcumler[-1]['px'])}   (k: referans yap)")
+        else:
+            yazi("İkinci noktaya sağ tıklayın")
+
+    def referans_yap():
+        try:
+            if not pr.olcumler:
+                raise OlcumHatasi("Önce iki nokta seçin.")
+            s = pr.referans(pr.olcumler[-1])
+            etiketle()
+        except OlcumHatasi as h:
+            s = str(h)
+        yazi(s)
+
+    pl.enable_surface_point_picking(callback=sec, left_clicking=False, show_message=False,
+                                    show_point=True, color="red", point_size=12)
+    pl.add_key_event("k", referans_yap)
+    pl.add_key_event("x", kes_degistir)
+    pl.add_key_event("y", yon_degistir)
+    pl.add_axes()
+    etiketle()
+    yazi("Sağ tık: nokta seç (2 nokta = ölçü) | k: son ölçü referans | x: kesme aç/kapat | y: kesme yönü | q: kapat")
+    if kes:
+        kes_degistir()
+    odak = b.mean(axis=1)
+    pl.camera_position = [odak + np.ptp(b) * np.array([-1.0, -1.6, -1.0]), odak, (0, -1, 0)]
+    pl.reset_camera()
+    pl._ct = dict(sec=sec, referans=referans_yap, kes=kes_degistir)
+    if goster:
+        pl.show()
+    return pl
+
+
+# ==================== KESİT PENCERESİ ====================
+class Pencere:
+    DUZLEM = {"x-z": (0, 2, 1), "y-z": (1, 2, 0), "x-y": (0, 1, 2)}   # dikey, yatay, kaydırılan
+
+    def __init__(self, pr):
+        import matplotlib.pyplot as plt
+        from matplotlib.widgets import Button, RadioButtons, Slider, TextBox
+        self.pr, self.plt = pr, plt
+        self.tek = pr.V.shape[0] == 1
+        self.duzlem = "x-y" if self.tek else "x-z"
+        self.boy = np.array(pr.V.shape[::-1]) * pr.oran
+        self.konum = self.boy // 2
+        self.kip, self.bekleyen, self.tiklar = None, [], []
+        ornek = pr.V.ravel()[::max(1, pr.V.size // 500_000)]
+        self.clim = np.percentile(ornek, [0.5, 99.8])
+        self.fig = plt.figure("CT kesit ve ölçüm", figsize=(12, 8))
+        self.ax = self.fig.add_axes([0.24, 0.14, 0.74, 0.79])
+        A = lambda y, h=0.045: self.fig.add_axes([0.02, y, 0.17, h])
+        self.w = []
+        if not self.tek:
+            self.radyo = RadioButtons(A(0.80, 0.13), list(self.DUZLEM), active=0)
+            self.radyo.on_clicked(self.duzlem_sec)
+            self.kaydir = Slider(self.fig.add_axes([0.30, 0.05, 0.6, 0.03]), "Kesit", 0, 1, valinit=0.5)
+            self.kaydir.on_changed(self.kesit_sec)
+        self.fig.text(0.02, 0.765, "Bilinen boy (mm), Enter")
+        self.kutu = TextBox(A(0.71), "")
+        self.kutu.on_submit(self.boy_gir)
+        for y, ad, is_ in ((0.65, "Referans", lambda e: self.kip_sec("ref")),
+                           (0.59, "Ölç", lambda e: self.kip_sec("olc")),
+                           (0.50, "Mercekler", lambda e: self.kip_sec("mercek")),
+                           (0.44, "Hesapla", self.hesapla),
+                           (0.27, "3D", self.uc_boyut),
+                           (0.21, "STL / CSV kaydet", self.kaydet),
+                           (0.12, "Son tıklamayı sil", self.geri)):
+            dugme = Button(A(y), ad)
+            dugme.on_clicked(is_)
+            self.w.append(dugme)
+        self.fig.text(0.02, 0.405, "Mercek ref (ör. 1:D=20), Enter")
+        self.kutu2 = TextBox(A(0.35), "")
+        self.kutu2.on_submit(self.mercek_ref)
+        self.fig.canvas.mpl_connect("button_press_event", self.tikla)
+        self.mesaj = "Bilinen boyu yazın, 'Referans'a basın ve elemanın iki ucuna tıklayın."
+        self.ciz()
+
+    def kesit(self):
+        d, y, k = self.DUZLEM[self.duzlem]
+        i = int(np.clip(round(self.konum[k] / self.pr.oran[k]), 0, self.pr.V.shape[2 - k] - 1))
+        S = np.take(self.pr.V, i, axis=2 - k)                     # kalan eksenler: büyük, küçük indis
+        return S if (d, y) == (1, 0) or (d, y) == (2, 1) else S.T
+
+    def ciz(self):
+        d, y, k = self.DUZLEM[self.duzlem]
+        S = self.kesit()
+        if self.duzlem == "x-y":                                  # alışılmış görünüm: x yatay
+            S, d, y = S.T, 1, 0
+        self.d, self.y, self.k = d, y, k
+        ax, o = self.ax, self.pr.oran
+        ax.clear()
+        ax.imshow(S, cmap="gray", vmin=self.clim[0], vmax=self.clim[1], aspect="equal",
+                  extent=[-0.5 * o[y], (S.shape[1] - 0.5) * o[y], (S.shape[0] - 0.5) * o[d], -0.5 * o[d]])
+        for i, m in enumerate(self.pr.olcumler, 1):
+            if self.tek or max(abs(m["p1"][k] - self.konum[k]), abs(m["p2"][k] - self.konum[k])) < 3:
+                ax.plot([m["p1"][y], m["p2"][y]], [m["p1"][d], m["p2"][d]], "r-+", ms=12)
+                ax.annotate(f"{i}: {self.pr.yaz(m['px'])}", ((m["p1"][y] + m["p2"][y]) / 2,
+                            (m["p1"][d] + m["p2"][d]) / 2), color="yellow", fontsize=11)
+        for p in self.bekleyen:
+            ax.plot(p[y], p[d], "y+", ms=14)
+        for i, t in enumerate(self.tiklar, 1):
+            ax.plot(t[y], t[d], "co", ms=5)
+            ax.annotate(str(i), (t[y], t[d]), color="cyan", fontsize=13, xytext=(4, 4),
+                        textcoords="offset points")
+        ax.set_xlabel(f"{'xyz'[y]} (piksel)")
+        ax.set_ylabel(f"{'xyz'[d]} (piksel)")
+        ax.set_title(self.mesaj, fontsize=10)
+        self.fig.canvas.draw_idle()
+
+    def soyle(self, s):
+        self.mesaj = str(s)
+        print(self.mesaj)
+        self.ciz()
+
+    def duzlem_sec(self, ad):
+        self.duzlem, self.bekleyen = ad, []
+        k = self.DUZLEM[ad][2]
+        self.kaydir.set_val(self.konum[k] / max(1, self.boy[k] - 1))
+        self.ciz()
+
+    def kesit_sec(self, v):
+        k = self.DUZLEM[self.duzlem][2]
+        self.konum[k] = v * (self.boy[k] - 1)
+        self.bekleyen = []
+        self.ciz()
+
+    def boy_gir(self, s):
+        try:
+            v = float(s.replace(",", "."))
+            if not v > 0:
+                raise ValueError
+            self.pr.bilinen_mm = v
+        except ValueError:
+            if s.strip():
+                self.soyle("Bilinen boy pozitif bir sayı olmalı (mm).")
+
+    def kip_sec(self, kip):
+        self.kip, self.bekleyen = kip, []
+        if kip == "ref" and not self.pr.bilinen_mm:
+            self.kip = None
+            return self.soyle("Önce bilinen boyu mm olarak yazıp Enter'a basın.")
+        self.soyle({"ref": f"Boyu {self.pr.bilinen_mm or 0:g} mm olan elemanın iki ucuna tıklayın.",
+                    "olc": "Ölçülecek iki uca tıklayın.",
+                    "mercek": "Her merceğin ortasına bir kez tıklayın, sonra 'Hesapla'."}[kip])
+
+    def tikla(self, e):
+        tb = getattr(self.fig.canvas, "toolbar", None)
+        if e.inaxes is not self.ax or e.button != 1 or not self.kip or (tb and tb.mode):
+            return                                                # yakınlaştırma açıkken tıklama sayılmaz
+        p = self.konum.astype(float).copy()
+        p[self.y], p[self.d] = e.xdata, e.ydata
+        if self.tek:
+            p[2] = 0
+        if self.kip == "mercek":
+            self.tiklar.append(p)
+            return self.ciz()
+        self.bekleyen.append(p)
+        if len(self.bekleyen) == 2:
+            o = self.pr.olc(*self.bekleyen)
+            self.bekleyen = []
+            s = f"Ölçü {len(self.pr.olcumler)}: {self.pr.yaz(o['px'])}"
+            if self.kip == "ref":
+                try:
+                    s = self.pr.referans(o)
+                except OlcumHatasi as h:
+                    s = str(h)
+                self.kip = "olc"                                  # sonraki tıklamalar ölçüdür
+            if not all(o["ok"]):
+                s += "  (uyarı: kenar bulunamadı)"
+            self.soyle(s)
+        else:
+            self.ciz()
+
+    def geri(self, _=None):
+        liste = (self.tiklar if self.kip == "mercek" else self.bekleyen or self.pr.olcumler)
+        if liste:
+            liste.pop()
+        self.ciz()
+
+    def hesapla(self, _=None):
+        if not self.tiklar:
+            return self.soyle("Önce 'Mercekler'e basıp merceklere tıklayın.")
+        try:
+            self.pr.mercekler(self.tiklar, "x" if self.tek else "z")
+        except (OlcumHatasi, np.linalg.LinAlgError) as h:
+            return self.soyle(h)
+        self.pr.rapor()
+        kontrol_ciz(self.pr)
+        self.soyle(f"{len(self.pr.M)} mercek hesaplandı (sonuç konsolda). Yeşil çizgiler camla çakışmalı.")
+        self.plt.show(block=False)
+
+    def mercek_ref(self, s):
+        if s.strip():
+            try:
+                m = self.pr.mercek_referansi(s)
+                self.pr.rapor()
+                self.soyle(m)
+            except OlcumHatasi as h:
+                self.soyle(h)
+
+    def uc_boyut(self, _=None):
+        try:
+            pencere_3d(self.pr)
+            self.ciz()
+        except OlcumHatasi as h:
+            self.soyle(h)
+
+    def kaydet(self, _=None):
+        self.soyle("Kaydedildi: " + str(self.pr.kaydet())
+                   + ("" if self.pr.olcek else "  (ölçek yok: birim PİKSEL)"))
+
+
+def kontrol_ciz(pr):
+    import matplotlib.pyplot as plt
+    S, r, z = pr.eksen["kesit"]
+    s = pr.olcek or 1.0
+    fig, ax = plt.subplots(figsize=(10, 7), num="Mercek kontrol", clear=True)
+    ax.imshow(S, cmap="gray", extent=[z[0] * s, z[-1] * s, r[-1] * s, r[0] * s])
+    for k, o in enumerate(pr.eksen["olcum"], 1):
+        rr = np.linspace(*o["uc"], 200)
+        for y in o["y"]:
+            ax.plot(kure_z(y["p"], rr) * s, rr * s, "-", color="lime", lw=1.3)
+        ax.text((o["y"][0]["p"][0] + o["y"][1]["p"][0]) / 2 * s, 0, str(k), color="yellow", fontsize=14,
+                ha="center", va="center")
+    ax.set_xlabel(f"z ({pr.birim})")
+    ax.set_ylabel(f"r ({pr.birim})")
+    ax.set_title("Bulunan yüzeyler: çizgiler cam sınırıyla çakışmalı")
+    return fig
+
+
+# ==================== DEMO ====================
+def demo_objektif():
+    """Eğik duran sentetik objektif: 4 mercek (2-3 yapıştırılmış), metal yuva, flanş, ara halka."""
+    px = 0.15
+    G = [dict(R1=30, R2=-45, CT=5, D=20, gri=1000, z=4), dict(R1=22, R2=-18, CT=6, D=16, gri=1050, z=11),
+         dict(R1=-18, R2=60, CT=2, D=16, gri=1450, z=17), dict(R1=-14, R2=-20, CT=2.5, D=14, gri=1150, z=24)]
+    p, d = np.array([99.4, 97.2, 0]), np.array([0.03, -0.02, 1])
+    d = d / np.linalg.norm(d)
+    Z, Y, X = np.mgrid[0:210, 0:196, 0:200].astype(np.float32)
+    X, Y = X - p[0], Y - p[1]
+    s = X * d[0] + Y * d[1] + Z * d[2]
+    rho = np.sqrt(np.maximum(X**2 + Y**2 + Z**2 - s**2, 0)) * px
+    s = s * px
+    dolu = lambda q: np.clip(q / px + 0.5, 0, 1)
+
+    def yuzey(z0, R):
+        q = np.sign(R) * (abs(R) - np.sqrt((s - z0 - R)**2 + rho**2))
+        return np.where(np.abs(s - z0) > abs(R), s - z0, q)
+    V = np.zeros(s.shape, np.float32)
+    for g in G:
+        V += g["gri"] * dolu(yuzey(g["z"], g["R1"])) * dolu(-yuzey(g["z"] + g["CT"], g["R2"])) \
+            * dolu(g["D"] / 2 - rho)
+    boru = lambda r1, r2, z1, z2: dolu(rho - r1) * dolu(r2 - rho) * dolu(s - z1) * dolu(z2 - s)
+    V += 3000 * np.maximum(boru(10.6, 12, 2, 29), boru(11.5, 14, 13, 16))      # yuva + flanş (Ø28)
+    V += 3000 * boru(7.5, 9.6, 20.5, 22.5)                                     # ayrı ara halka
+    V = ndi.gaussian_filter(V, 0.7)
+    V += 100 + np.random.default_rng(1).normal(0, 40, V.shape)
+    return np.clip(V, 0, 65535).astype(np.uint16), G, p, d, px
+
+
+def yol_sor():
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+    kok = tk.Tk()
+    kok.withdraw()
+    if messagebox.askyesno("CT verisi", "Veri bir kesit KLASÖRÜ mü?\n(Hayır: tek dosya seçilir)"):
+        yol = filedialog.askdirectory(title="Kesit klasörü")
+    else:
+        yol = filedialog.askopenfilename(title="CT dosyası")
+    kok.destroy()
+    return yol
+
+
+def main():
+    a = argparse.ArgumentParser(description="Tomografiden 3D model, ölçüm ve lens tahmini")
+    a.add_argument("yol", nargs="?", help="klasör, dosya veya 'demo'")
+    a.add_argument("--voksel", nargs=3, type=float, metavar=("X", "Y", "Z"), help="voksel boyu (mm)")
+    a.add_argument("--oran", nargs=3, type=float, metavar=("X", "Y", "Z"),
+                   help="voksel boyu bilinmiyor ama oranı biliniyorsa (ör. 1 1 2)")
+    a.add_argument("--kucult", type=int, default=1, help="büyük veri için küçültme katsayısı (2, 3...)")
+    a.add_argument("--esikler", nargs="+", type=float, help="gri eşikleri: hava|cam ve cam|metal")
+    a.add_argument("--raw-boyut", nargs=3, type=int, metavar=("NX", "NY", "NZ"))
+    a.add_argument("--raw-tip", default="uint16")
+    a.add_argument("--cikti", help="çıktı klasörü (varsayılan: verinin yanı)")
+    a = a.parse_args()
+    yol = a.yol or yol_sor()
+    if not yol:
+        return
+    if yol == "demo":
+        V, G, *_ = demo_objektif()
+        vox, cikti = None, "."
+        print("Demo gerçek ölçüleri (mm): flanş çapı 28, yuva boyu 27")
+        for i, g in enumerate(G, 1):
+            print(f"  Mercek {i}: R1={g['R1']} R2={g['R2']} CT={g['CT']} D={g['D']}")
+    else:
+        V, vox = veri_oku(yol, a.raw_boyut, a.raw_tip, a.kucult)
+        cikti = Path(yol) if Path(yol).is_dir() else Path(yol).parent
+    if a.voksel:
+        vox = [v * a.kucult for v in a.voksel]
+    pr = Proje(V, vox, a.cikti or cikti, a.esikler)
+    if a.oran:
+        pr.oran = np.array(a.oran) / a.oran[0]
+        if vox:
+            print("Not: --oran, dosyadaki kesit aralığının yerine kullanılıyor.")
+    print(f"Hacim: {V.shape[2]} x {V.shape[1]} x {V.shape[0]}  ölçek: "
+          + (f"{pr.olcek:.5f} mm/piksel ({pr.olcek_kaynak})" if pr.olcek else "yok (referans seçin)"))
+    Pencere(pr).plt.show()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
