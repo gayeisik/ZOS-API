@@ -89,9 +89,11 @@ def read_text_auto(path):
 
 
 def zpl_sval(s):
-    """ZPL SVAL() gibi: bastaki sayisal kismi oku, okunamazsa 0 (C atof davranisi)."""
-    m = re.match(r'\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?', s)
-    return float(m.group(0)) if m else 0.0
+    """ZPL SVAL() gibi: bastaki sayisal kismi oku, okunamazsa 0 (C atof davranisi).
+    Ondalik ayirac nokta ya da virgul olabilir: Turkce (vb.) Windows'ta OpticStudio metin
+    ciktilarini '2,133' gibi yazar; virgul nokta kabul edilmezse 2,133 -> 2 ve 0,987 -> 0 okunur."""
+    m = re.match(r'\s*[-+]?(\d+[.,]?\d*|[.,]\d+)([eE][-+]?\d+)?', s)
+    return float(m.group(0).replace(',', '.')) if m else 0.0
 
 
 def analysis_text(system, Z, analysis_id, cfg_file=None):

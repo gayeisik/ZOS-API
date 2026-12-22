@@ -530,3 +530,14 @@ def test_maks_yari_caplar():
     assert sis.MCE.CurrentConfiguration == 2          # config geri alinir
     nc._yari_cap_ata(sis, m)
     assert yz[2].SemiDiameter == 8.0 and yz[2].SemiDiameterCell.Solve == 'Fixed'
+
+
+def test_zpl_sval_virgul():
+    assert nc.zpl_sval('2,133') == pytest.approx(2.133)
+    assert nc.zpl_sval('0,987') == pytest.approx(0.987)
+    assert nc.zpl_sval('1.5e-3') == pytest.approx(1.5e-3)
+    assert nc.zpl_sval('-0,25abc') == pytest.approx(-0.25)
+    assert nc.zpl_sval('abc') == 0.0
+    txt = '\n'.join(['h'] * 12 + ['0,000000   1,000000', '2,133333   0,812500', '4,266667   0,250000'])
+    f, v = nb.parse_vignetting_zpl(txt)
+    assert list(f) == pytest.approx([0, 2.133333, 4.266667]) and list(v) == pytest.approx([1, 0.8125, 0.25])
