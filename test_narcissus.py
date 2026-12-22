@@ -609,3 +609,40 @@ def test_hazirla_makro(monkeypatch, tmp_path):
     s2 = _Sys(_lens(tmp_path, lde=lde, stop=4))
     with pytest.raises(nc.NarcissusHata):
         nc.hazirla_makro(s2, Z, last=0, yaz=lambda *x: None)
+
+
+def test_yari_cap_ata_floating():
+    class _En:
+        def __init__(self, n):
+            self.n = n
+
+        def ToString(self):
+            return self.n
+
+    class _Ap:
+        def __init__(self, tip):
+            self.CurrentType = _En(tip)
+
+        def CreateApertureTypeSettings(self, t):
+            return t
+
+        def ChangeApertureTypeSettings(self, t):
+            self.CurrentType = _En(t)
+            return True
+
+    class _C:
+        def MakeSolveFixed(self):
+            pass
+
+    def srf(mat, tip='None'):
+        return types.SimpleNamespace(Material=mat, SemiDiameter=0.0, SemiDiameterCell=_C(), ApertureData=_Ap(tip))
+    # 0 obje(hava), 1 stop(hava), 2 Si, 3 hava, 4 hava (dummy), 5 Ge (zaten circular), 6 hava
+    yuz = [srf(''), srf(''), srf('SILICON'), srf(''), srf(''), srf('GERMANIUM', 'CircularAperture'), srf('')]
+    sis = types.SimpleNamespace(LDE=types.SimpleNamespace(GetSurfaceAt=lambda i: yuz[i]))
+    Z = types.SimpleNamespace(Editors=types.SimpleNamespace(LDE=types.SimpleNamespace(
+        SurfaceApertureTypes=types.SimpleNamespace(FloatingAperture='FloatingAperture'))))
+    fl = nc._yari_cap_ata(sis, {2: 3.0, 3: 3.1, 4: 3.2, 5: 3.3, 6: 3.4}, Z)
+    assert fl == [2, 3, 6]
+    assert yuz[4].ApertureData.CurrentType.n == 'None' and yuz[5].ApertureData.CurrentType.n == 'CircularAperture'
+    assert yuz[2].SemiDiameter == 3.0 and nc._apertur_adi(yuz[2]) == 'Floating'
+    assert nc._yari_cap_ata(sis, {2: 1.0}) == []

@@ -357,19 +357,50 @@ def maks_yari_caplar(system, Z=None, yeniden=True):
     return sonuc
 
 
-def _yari_cap_ata(system, yari_cap):
+def _yari_cap_ata(system, yari_cap, Z=None):
+    """Yari caplari fixed yazar. OpticStudio'da aperturu 'None' olan ve dummy olmayan bir yuzeyin yari capi
+    Automatic'ten Fixed'e cevrilince aperturu kendiliginden Floating Aperture olur (yardim: Floating Aperture).
+    Makro zincirinde (prepare makrosu -> U) olan budur ve Vignetting Plot isinlari yalnizca apertur ile keser;
+    API'de bu yan etki garanti olmadigi icin ayni kural burada acikca uygulanir.
+    Donen: Floating Aperture verilen yuzeyler."""
     LDE = system.LDE
-    for i, v in yari_cap.items():
+    floating = []
+    for i, v in sorted(yari_cap.items()):
         srf = LDE.GetSurfaceAt(i)
         try:
             srf.SemiDiameterCell.MakeSolveFixed()
         except Exception:
             pass
         srf.SemiDiameter = float(v)
+        if Z is None:
+            continue
+        try:
+            ap = srf.ApertureData
+            if zc.ad(ap.CurrentType) not in ('None', 'None_'):
+                continue
+            onceki = str(LDE.GetSurfaceAt(i - 1).Material).strip().upper()
+            bu = str(srf.Material).strip().upper()
+            if onceki == bu:                      # ayni ortam iki tarafta: dummy yuzey -> apertur verilmez
+                continue
+            tip = Z.Editors.LDE.SurfaceApertureTypes.FloatingAperture
+            ap.ChangeApertureTypeSettings(ap.CreateApertureTypeSettings(tip))
+            floating.append(i)
+        except Exception:
+            pass
+    return floating
 
 
-def _tek_config_kopya(app, nominal, c, kopya, yari_cap=None):
-    """yari_cap: {yuzey: deger}; tek config'e indirdikten sonra bu yari caplar fixed olarak yazilir."""
+def _apertur_adi(srf):
+    try:
+        return zc.ad(srf.ApertureData.CurrentType).replace('Aperture', '').replace('None_', 'None') or '?'
+    except Exception:
+        return '?'
+
+
+def _tek_config_kopya(app, nominal, c, kopya, yari_cap=None, Z=None):
+    """yari_cap: {yuzey: deger}; tek config'e indirdikten sonra bu yari caplar fixed olarak yazilir.
+    Donen: Floating Aperture verilen yuzeyler."""
+    floating = []
     with SistemAc(app, nominal) as s:
         mce = s.MCE
         mce.SetCurrentConfiguration(c)
@@ -386,8 +417,9 @@ def _tek_config_kopya(app, nominal, c, kopya, yari_cap=None):
         if int(mce.NumberOfConfigurations) != 1:
             raise NarcissusHata('Config %d tek config\'e indirilemedi.' % c)
         if yari_cap:
-            _yari_cap_ata(s, yari_cap)
+            floating = _yari_cap_ata(s, yari_cap, Z)
         s.SaveAs(kopya)
+    return floating
 
 
 def config_hazirla(app, nominal, n_cfg, configler, yenile=False, yaz=print):
@@ -900,13 +932,20 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
         narc = os.path.join(klasor, '%s_C%d_NARC.zmx' % (kok, c))
         yaz('\n--- Config %d: hazirlik ---' % c)
         try:
+            floating = []
             if n_cfg > 1:
-                _tek_config_kopya(app, nominal, c, tek, yari_cap)
+                floating = _tek_config_kopya(app, nominal, c, tek, yari_cap, Z)
             else:
                 with SistemAc(app, nominal) as s:
                     if yari_cap:
-                        _yari_cap_ata(s, yari_cap)
+                        floating = _yari_cap_ata(s, yari_cap, Z)
                     s.SaveAs(tek)
+            if floating:
+                yaz('Fixed yari capli yuzeylere Floating Aperture verildi (OpticStudio\'nun fix kurali): %s'
+                    % ', '.join('S%d' % i for i in floating))
+            with SistemAc(app, tek) as s:
+                yaz('Apertur tipleri: %s' % ', '.join(
+                    'S%d=%s' % (i, _apertur_adi(s.LDE.GetSurfaceAt(i))) for i in range(1, nsur(s))))
             with SistemAc(app, tek) as s:
                 if ayar.get('hazirlik') == 'makro':
                     satirlar = hazirla_makro(s, Z, ayar.get('dedektorSonYuzey') or 0, yaz)
