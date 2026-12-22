@@ -63,7 +63,7 @@ DEFAULTS = {
     "surum": "ikisi",              # birebir | gelismis | ikisi
     "ghost_kaynagi": "otomatik",   # otomatik | mevcut
     "ghost_kaplama": "I.99",
-    "apertur": True,
+    "apertur": False,           # makro zinciri yarı çapları apertüre çevirmez
     "kaplama_ata": "",
     "ded_son": "0 - yok",         # dedektör tarafının son yüzeyi (pencere, filtre)
     "esdeger_hava": True,

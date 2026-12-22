@@ -54,7 +54,8 @@ ayar = dict(
     ghostKaynagi='otomatik', # 'otomatik': tasarim hazirligi + ghost dosyalari kodla uretilir
                              # 'mevcut'  : Ghost Focus Generator ile elle uretilmis dosyalar kullanilir
     ghostKaplama='I.99',     # ghost yansitici kaplamasi (makaledeki ayar; I.99 = %1 yansitma)
-    aperturCevir=True,       # ghost dosyalarinda yari caplari dairesel aperture cevir (soguk donusu caplar sinirlar)
+    aperturCevir=False,      # True: ghost dosyalarinda yari caplar dairesel aperture cevrilir. Makro zinciri
+                             # (hazirlik makrosu + GFG) bunu yapmaz; tasarimdaki aperturler aynen kalir
     kaplamaAta=None,         # kaplamasiz lens yuzeylerine atanacak kaplama (ornek 'I.99'); None = atama, uyar
     dedektorSonYuzey=0,      # dedektor tarafinin (pencere, filtre) son yuzeyi, LDE no; stop'tan sonraysa o yuzeye
                              # kadar silinir. 0 = yalnizca stop'tan onceki yuzeyler silinir

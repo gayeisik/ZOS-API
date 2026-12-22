@@ -572,3 +572,16 @@ def test_vig_cfg_bul(tmp_path):
     assert nc.vig_cfg_bul(app, str(cfg), yaz=lambda *x: None).endswith('VIG.CFG')
     (kok / 'Vig_Set.CFG').write_text('x')                # lens klasorundeki once gelir
     assert nc.vig_cfg_bul(app, str(cfg), yaz=lambda *x: None) == str(kok / 'Vig_Set.CFG')
+
+
+def test_hazirla_ignored_surface(monkeypatch, tmp_path):
+    Z = _install(monkeypatch)
+    lde = [['', '', 2.0, '', 'Standard'], ['', '', 1.5, 'cold stop', 'Standard'],
+           ['GERMANIUM', 'AR', 5.0, '', 'Standard'], ['', 'AR', 6.0, '', 'Standard'],
+           ['ZNSE', 'AR', 4.0, 'ignored', 'Standard'], ['', 'AR', 3.0, '', 'Standard'],
+           ['ZNSE', 'AR', 4.0, '', 'Standard'], ['', 'AR', 20.0, '', 'Standard'], ['', '', 0.0, '', 'Standard']]
+    s = _Sys(_lens(tmp_path, lde=lde, stop=1))
+    s.LDE.s[4].TypeData = types.SimpleNamespace(IgnoreSurface=True)
+    islem = nc.hazirla(s, Z, yaz=lambda *x: None)
+    assert [x.Comment for x in s.LDE.s].count('ignored') == 0
+    assert any('Ignore edilmis' in x for x in islem)

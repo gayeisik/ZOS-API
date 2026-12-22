@@ -61,7 +61,8 @@ config için `NARCISSUS/Config_c/` altında şunlar yapılır:
 
 1. **Tek config'lik kopya** (`<lens>_Cc.zmx`): MakeSingleConfiguration.
 2. **Tasarım hazırlığı** (`<lens>_Cc_NARC.zmx`, makaledeki koşullar):
-   - yarı çaplar (stop hariç) ışın demetinden yeniden hesaplanır (Automatic → açık açıklık, CA)
+   - ignore edilmiş yüzeyler silinir (makrodaki `SPRO(m,16)`);
+   - yarı çaplar (stop hariç) ışın demetinden yeniden hesaplanır (Maximum solve → açık açıklık, CA)
      ve **tüm configlerdeki en büyük** değerle sabitlenir (makrodaki "Set maximum diameter";
      mercek tek). Tasarımdaki yuvarlanmış / üretilebilirlik paylı çaplar kullanılmaz;
      `yariCapYeniden=False` ile tasarımdaki fixed değerler korunur;
@@ -85,7 +86,7 @@ config için `NARCISSUS/Config_c/` altında şunlar yapılır:
    ters sırayla (malzeme ve kalınlıklar dönüş yönüne göre), görüntü dedektör düzleminde.
    GFG'nin single bounce dosyasıyla aynı yapıdadır. (OpticStudio'nun *Make Double Pass*
    aracı kullanılmaz: ürettiği yüzey dizisi bu kullanıma uymuyor.)
-   İsteğe bağlı olarak nominal yarı çaplar dairesel apertüre çevrilir (dönüş
+   İsteğe bağlı olarak (varsayılan kapalı; makro zinciri yapmaz) nominal yarı çaplar dairesel apertüre çevrilir (dönüş
    yolunda soğuk durak ve lens çapları soğuk dönüşü sınırlar).
 4. **Analiz** (birebir, gelişmiş ya da ikisi) ve `NARCISSUS/Narcissus_Rapor_Birebir.pdf`
    / `_Gelismis.pdf`: özet tablosu, config karşılaştırması (toplam NITD ve yüzey

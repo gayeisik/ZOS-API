@@ -325,7 +325,8 @@ def maks_yari_caplar(system, Z=None, yeniden=True):
     stop = int(LDE.StopSurface)
     yuzeyler = [i for i in range(1, nsur(system)) if i != stop]     # obje, stop ve goruntu haric
     if yeniden:
-        oto = Z.Editors.SolveType.Automatic
+        # Makrodaki SOLVETYPE n, SM (Maximum: tum configlerdeki otomatik degerin en buyugu); yoksa Automatic
+        oto = getattr(Z.Editors.SolveType, 'Maximum', None) or Z.Editors.SolveType.Automatic
         for i in yuzeyler:
             cell = LDE.GetSurfaceAt(i).SemiDiameterCell
             cell.SetSolveData(cell.CreateSolveType(oto))
@@ -619,6 +620,19 @@ def hazirla(system, Z, kaplama_ata=None, yaz=print, ded_son=0, esdeger_hava=True
         if int(LDE.StopSurface) != 1:
             raise NarcissusHata('Silme sonrasi stop yuzeyi 1 olmadi (stop = %d).' % int(LDE.StopSurface))
 
+    # 1b) Ignore edilmis yuzeyler (makrodaki SPRO(m,16)): silinir, kalinliklari eklenmez
+    i = 2
+    while i < nsur(system):
+        try:
+            yok_say = bool(LDE.GetSurfaceAt(i).TypeData.IgnoreSurface)
+        except Exception:
+            yok_say = False
+        if yok_say:
+            islem.append('Ignore edilmis yuzey silindi: %s.' % _yuzey_adi(LDE.GetSurfaceAt(i), i))
+            LDE.RemoveSurfaceAt(i)
+            continue
+        i += 1
+
     # 2) Coordinate break'ler: degerleri sifirsa silinir, degilse donel simetri yok -> hata
     cb_tip = Z.Editors.LDE.SurfaceType.CoordinateBreak
     i = 1
@@ -641,9 +655,11 @@ def hazirla(system, Z, kaplama_ata=None, yaz=print, ded_son=0, esdeger_hava=True
             raise NarcissusHata('Yuzey %d\'de tilt/decenter var: tasarim donel simetrik degil.' % i)
         i += 1
 
-    # 3) Dummy yuzeyler (iki tarafi hava): kalinlik onceki yuzeye eklenir, yuzey silinir
-    i = 2
-    while i < nsur(system):
+    # 3) Dummy yuzeyler (iki tarafi hava): kalinlik onceki yuzeye eklenir, yuzey silinir.
+    #    Makrodaki aralik: FOR k, 2, nsurf-3 -> silinebilen yuzey k+1 = 3 .. goruntu-2
+    #    (stop'tan hemen sonraki S2 ve goruntudan onceki son yuzey silinmez).
+    i = 3
+    while i <= nsur(system) - 2:
         srf = LDE.GetSurfaceAt(i)
         if dummy_mi(LDE.GetSurfaceAt(i - 1).Material, srf.Material):
             t = float(srf.Thickness)
@@ -802,7 +818,7 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
                                    bool(ayar.get('esdegerHava', True)))
                 s.SaveAs(narc)
             ghost_uret(app, Z, narc, klasor, ayar.get('ghostKaplama') or 'I.99',
-                       bool(ayar.get('aperturCevir', True)), yaz)
+                       bool(ayar.get('aperturCevir', False)), yaz)
         except NarcissusHata as e:
             yaz('Config %d hazirlanamadi: %s' % (c, e))
             hatalar.append((c, str(e)))
@@ -879,7 +895,7 @@ def calistir(app, Z, TheSystem, ayar, analizler, yaz=print):
             continue
         ek = ['Ghost dosyalari: %s.' % ('kodla uretildi (tek yansima, yansitici kaplama %s%s)'
                                          % (ayar.get('ghostKaplama') or 'I.99',
-                                            ', yari caplar dairesel aperture cevrildi' if ayar.get('aperturCevir', True)
+                                            ', yari caplar dairesel aperture cevrildi' if ayar.get('aperturCevir', False)
                                             else '') if kaynak == 'otomatik' else 'Ghost Focus Generator ile elle uretildi')]
         pdfler[ad_] = rapor_yaz(sonuclar[ad_], os.path.join(kok, pdf_adi), baslik, nominal, list(yontem) + ek,
                                 eksikler, hata_ad[ad_])
