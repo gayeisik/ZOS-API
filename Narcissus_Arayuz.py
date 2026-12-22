@@ -3,30 +3,15 @@
 NARCISSUS ANALİZİ - ARAYÜZ (ZOS-API, Python, standalone)
 
 NE YAPAR
-  Narcissus_Birebir.py ve Narcissus_Gelismis.py'yi tek pencereden çalıştırır:
-  dosya ve config seçimi, sıcaklıklar, tasarım hazırlığı, ghost dosyalarının
-  üretimi, analiz sürümü ve PDF rapor. Orijinal dosyaya dokunulmaz; tüm
-  işlemler <lens klasörü>/NARCISSUS/Config_c/ altındaki kopyalarda yapılır.
-
-ARAYÜZ
-  Tek pencerelik form (tkinter). "Dosyayı Oku" ile config sayısı, stop yüzeyi,
-  dalga boyları ve alan tipi okunur. Ayarlar bir sonraki çalıştırma için
-  kullanıcı klasörüne (.zos_narcissus_ayarlar.json) kaydedilir.
-
-NASIL ÇALIŞIR (her config için)
-   1. Tek config'lik kopya (MakeSingleConfiguration).
-   2. Tasarım hazırlığı (makaledeki koşullar): solve/pickup'lar fixed,
-      dedektör ile soğuk durak (LDE'deki stop) arasındaki yüzeyler silinir ->
-      stop = yüzey 1; etkisiz coordinate break'ler ve dummy yüzeyler (iki
-      tarafı hava) silinir, kalınlıkları önceki yüzeye eklenir; tilt/decenter
-      varsa durur; kaplamasız yüzeyler raporlanır (istenirse kaplama atanır).
-   3. Ghost dosyaları: her yüzey (2 .. son) için tek yansımalı ghost sistemi
-      kodla kurulur (yüzey ayna, dönüş yolunda önceki yüzeyler ters sırayla,
-      görüntü = dedektör düzlemi), yansıtıcıya ghost kaplaması
-      (makaledeki ayar I.99) verilir, GHsss000.zmx olarak kaydedilir.
-      İstenirse Ghost Focus Generator ile elle üretilmiş dosyalar kullanılır.
-   4. Seçilen sürüm(ler)le NITD analizi, config başına PNG/TXT ve tüm configler
-      için A4 PDF rapor.
+  Elle yapılan akışı her config için kodla, makrolarla birebir aynı şekilde yapar:
+   1. narcissus_prepare_v2.ZPL: Set maximum diameter (Maximum solve, tüm configler) +
+      Fix diameter, seçilen config dışındakileri silme, DELETEMFO/REMOVEVARIABLES,
+      stop = S1 kontrolü, CF/TF ve ignore edilmiş yüzeyleri silme, dedektör
+      penceresini silme (sum THIC/INDX -> S1), dummy yüzeyleri silme.
+   2. Ghost Focus Generator: single bounce, ilk yüzey 2, son yüzey = son lens yüzeyi,
+      her yüzey için GHsss000.zmx (apertür eklenmez).
+   3. Narcissus.zpl: Narcissus_Birebir.py (satır satır çeviri).
+  Orijinal dosyaya dokunulmaz; her config <lens klasörü>/NARCISSUS/Config_c/ altında.
 
 GEREKENLER
   OpticStudio (ZOS-API lisansı), Python 3 (64 bit), pythonnet 3, numpy, matplotlib.
@@ -50,30 +35,17 @@ try:
 except ImportError:
     tk = None
 
-SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".zos_narcissus_ayarlar.json")
+SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".zos_narcissus_makro_ayarlar.json")
 
 DEFAULTS = {
     "file": "",
     "configs": "hepsi",            # "hepsi" ya da "1,3-5"
-    "govde": "300",
-    "govde_mce": False,            # True: config'in sistem sıcaklığı
-    "dedektor": "80",
-    "ortam": "300",
-    "ortam_mce": False,
-    "surum": "ikisi",              # birebir | gelismis | ikisi
-    "ghost_kaynagi": "otomatik",   # otomatik | mevcut
-    "ghost_kaplama": "I.99",
-    "apertur": False,           # makro zinciri yarı çapları apertüre çevirmez
-    "kaplama_ata": "",
-    "ded_son": "0 - yok",         # dedektör tarafının son yüzeyi (pencere, filtre)
-    "esdeger_hava": True,
-    "yaricap_yeniden": True,      # yarı çaplar ışından (CA), configlerin en büyüğü         # silinen camlar için t/n (WFNO korunur)
-    "alan_sayisi": "21",
-    "isin": "21",
-    "tepki": "",
-    "tau_atm": "1.0",
-    "bant": "",
-    "vig_cfg": "",
+    "govde": "300",                # Housing temperature [K]
+    "dedektor": "77",              # Detector temperature [K]
+    "ortam": "300",                # Ambiance temperature [K]
+    "ded_son": "0 - yok",          # prepare makrosu: "Last Surface of the detector window"
+    "ghost_kaplama": "",           # GFG "Ghost Reflector Coating"; boş = yüzeyin kendi kaplaması
+    "vig_cfg": "",                 # Narcissus.zpl: vig_set.cfg (Ray Density, Field Density)
 }
 
 
@@ -121,32 +93,24 @@ def parse_temp(text, mce, ad):
 
 
 def build_ayar(cfg, n_cfg):
-    """Arayüz değerlerinden scriptlerin 'ayar' sözlüğü."""
-    bant = parse_floats(cfg["bant"])
-    if bant is not None and len(bant) != 2:
-        raise ValueError("Bant iki sayı olmalı: alt, üst [um].")
+    """Arayüz değerlerinden 'ayar' sözlüğü: makro zinciri (prepare + GFG + Narcissus.zpl)."""
+    vig = cfg["vig_cfg"].strip() or None
     return dict(
         mod="standalone",
         configler=parse_configs(cfg["configs"], n_cfg),
-        govde=parse_temp(cfg["govde"], cfg["govde_mce"], "Gövde"),
+        govde=parse_temp(cfg["govde"], False, "Gövde"),
         dedektor=parse_temp(cfg["dedektor"], False, "Dedektör"),
-        ortam=parse_temp(cfg["ortam"], cfg["ortam_mce"], "Ortam"),
-        ghostKaynagi=cfg["ghost_kaynagi"],
-        ghostKaplama=cfg["ghost_kaplama"].strip() or "I.99",
-        aperturCevir=bool(cfg["apertur"]),
-        kaplamaAta=cfg["kaplama_ata"].strip() or None,
+        ortam=parse_temp(cfg["ortam"], False, "Ortam"),
+        ghostKaynagi="otomatik",
+        hazirlik="makro",
+        yariCapYeniden=True,
         dedektorSonYuzey=parse_ded_son(cfg["ded_son"]),
-        esdegerHava=bool(cfg["esdeger_hava"]),
-        yariCapYeniden=bool(cfg["yaricap_yeniden"]),
+        ghostKaplama=cfg["ghost_kaplama"].strip(),
+        aperturCevir=False,
         kopyalariYenile=False,
-        vigCfg=cfg["vig_cfg"].strip() or None,
-        vigCfgGhost=cfg["vig_cfg"].strip() or None,
+        vigCfg=vig,
+        vigCfgGhost=vig,
         grafikGoster=False,
-        alanSayisi=int(cfg["alan_sayisi"]),
-        isinYogunlugu=int(cfg["isin"]),
-        tepki=parse_floats(cfg["tepki"]),
-        tauAtm=float(cfg["tau_atm"]),
-        bant=tuple(bant) if bant else None,
     )
 
 
@@ -230,21 +194,15 @@ def read_file_info(app, Z, path):
     return info
 
 
-def run_job(app, Z, path, ayar, surum):
+def run_job(app, Z, path, ayar):
     import narcissus_ortak as nc
     import Narcissus_Birebir as nb
-    import Narcissus_Gelismis as ng
     import zos_common as zc
     zc.stil_ayarla()
     s = app.PrimarySystem
     if not s.LoadFile(path, False):
         raise RuntimeError("Dosya açılamadı: %s" % path)
-    analizler = []
-    if surum in ("birebir", "ikisi"):
-        analizler.append(nb.analiz_tanimi(app, Z, ayar))
-    if surum in ("gelismis", "ikisi"):
-        analizler.append(ng.analiz_tanimi(app, Z, ayar))
-    pdfler = nc.calistir(app, Z, s, ayar, analizler)
+    pdfler = nc.calistir(app, Z, s, ayar, [nb.analiz_tanimi(app, Z, ayar)])
     return dict(pdfler=pdfler, klasor=os.path.join(os.path.dirname(path), nc.CIKTI_KLASOR))
 
 
@@ -427,7 +385,7 @@ class NergisHeader:
             c.create_text(x0 + dx, 34 + dy, text="NARCISSUS ANALİZİ", anchor="w", fill=col,
                           font=("Segoe UI", 20, "bold"))
         c.create_text(x0 + 2, 62, anchor="w", fill="#a9c8f0", font=("Segoe UI", 10),
-                      text="tasarım hazırlığı  •  ghost dosyaları  •  NITD (birebir / gelişmiş)  •  "
+                      text="narcissus_prepare  •  Ghost Focus Generator  •  Narcissus.zpl  •  "
                            "multi-config  •  PDF rapor")
 
 
@@ -489,97 +447,34 @@ class App:
         # 2. sıcaklıklar
         f = ttk.LabelFrame(left, text="2. Sıcaklıklar [K]", padding=6)
         f.pack(fill="x", pady=3)
-        ttk.Label(f, text="Gövde:").grid(row=0, column=0, sticky="w")
-        self.e_govde = ttk.Entry(f, textvariable=V["govde"], width=18)
-        self.e_govde.grid(row=0, column=1, sticky="w")
-        ttk.Checkbutton(f, text="config'in sistem sıcaklığı (MCE TEMP)", variable=V["govde_mce"],
-                        command=self.update_states).grid(row=0, column=2, sticky="w", padx=6)
-        ttk.Label(f, text="Dedektör:").grid(row=1, column=0, sticky="w")
-        ttk.Entry(f, textvariable=V["dedektor"], width=18).grid(row=1, column=1, sticky="w")
-        ttk.Label(f, text="Ortam:").grid(row=2, column=0, sticky="w")
-        self.e_ortam = ttk.Entry(f, textvariable=V["ortam"], width=18)
-        self.e_ortam.grid(row=2, column=1, sticky="w")
-        ttk.Checkbutton(f, text="config'in sistem sıcaklığı (MCE TEMP)", variable=V["ortam_mce"],
-                        command=self.update_states).grid(row=2, column=2, sticky="w", padx=6)
-        ttk.Label(f, text="Tek değer tüm configlere; virgülle ayrılmış liste config başına (seçilen config sırasıyla).",
-                  style="Hint.TLabel", wraplength=560).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        for r, (lbl, key) in enumerate((("Housing (gövde):", "govde"), ("Detector (dedektör):", "dedektor"),
+                                        ("Ambiance (ortam):", "ortam"))):
+            ttk.Label(f, text=lbl).grid(row=r, column=0, sticky="w")
+            ttk.Entry(f, textvariable=V[key], width=18).grid(row=r, column=1, sticky="w")
 
-        # 3. hazırlık ve ghost
-        f = ttk.LabelFrame(left, text="3. Tasarım hazırlığı ve ghost dosyaları", padding=6)
+        # 3. prepare makrosu
+        f = ttk.LabelFrame(left, text="3. narcissus_prepare_v2", padding=6)
         f.pack(fill="x", pady=3)
-        ttk.Radiobutton(f, text="Otomatik: kopyada hazırlık + ghost dosyalarını kod üretsin (önerilen)",
-                        variable=V["ghost_kaynagi"], value="otomatik", command=self.update_states).grid(
-            row=0, column=0, columnspan=3, sticky="w")
-        ttk.Label(f, text="Stop (LDE) öncesi yüzeyler ve seçilen dedektör yüzeyleri silinir, dummy/etkisiz CB kaldırılır,\n"
-                          "her yüzey için tek yansımalı ghost dosyası kurulur.",
-                  style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", padx=(18, 0))
-        ttk.Label(f, text="Dedektör tarafının son yüzeyi:").grid(row=2, column=0, sticky="w", padx=(18, 0))
+        ttk.Label(f, text="Last surface of the detector window:").grid(row=0, column=0, sticky="w")
         self.cb_ded = ttk.Combobox(f, textvariable=V["ded_son"], width=34, values=["0 - yok"])
-        self.cb_ded.grid(row=2, column=1, columnspan=2, sticky="w")
-        self.c_es = ttk.Checkbutton(f, text="Silinen camlar için eşdeğer hava kalınlığı t/n (odak ve WFNO korunur)",
-                                    variable=V["esdeger_hava"])
-        self.c_es.grid(row=3, column=0, columnspan=3, sticky="w", padx=(18, 0))
-        self.c_yc = ttk.Checkbutton(f, text="Yarı çapları ışından hesapla (CA, configlerin en büyüğü; makrodaki gibi)",
-                                    variable=V["yaricap_yeniden"])
-        self.c_yc.grid(row=4, column=0, columnspan=3, sticky="w", padx=(18, 0))
-        ttk.Label(f, text="Ghost yansıtıcı kaplaması:").grid(row=5, column=0, sticky="w", padx=(18, 0))
-        self.e_gk = ttk.Entry(f, textvariable=V["ghost_kaplama"], width=10)
-        self.e_gk.grid(row=5, column=1, sticky="w")
-        ttk.Label(f, text="I.99 = %1 yansıtma (makaledeki ayar)", style="Hint.TLabel").grid(row=5, column=2, sticky="w")
-        self.c_ap = ttk.Checkbutton(f, text="Yarı çapları dairesel apertüre çevir (soğuk dönüşü çaplar sınırlar)",
-                                    variable=V["apertur"])
-        self.c_ap.grid(row=6, column=0, columnspan=3, sticky="w", padx=(18, 0))
-        ttk.Label(f, text="Kaplamasız yüzeylere ata:").grid(row=7, column=0, sticky="w", padx=(18, 0))
-        self.e_ka = ttk.Entry(f, textvariable=V["kaplama_ata"], width=10)
-        self.e_ka.grid(row=7, column=1, sticky="w")
-        ttk.Label(f, text="boş = atama, sadece uyar", style="Hint.TLabel").grid(row=7, column=2, sticky="w")
-        ttk.Radiobutton(f, text="Mevcut: Ghost Focus Generator ile elle üretilmiş dosyaları kullan (hazırlık yapılmaz)",
-                        variable=V["ghost_kaynagi"], value="mevcut", command=self.update_states).grid(
-            row=8, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Label(f, text="Tek config: lens klasöründe; multi-config: NARCISSUS/Config_c klasörlerinde.",
-                  style="Hint.TLabel").grid(row=9, column=0, columnspan=3, sticky="w", padx=(18, 0))
+        self.cb_ded.grid(row=0, column=1, sticky="w")
 
-        # 4. sürüm
-        f = ttk.LabelFrame(right, text="4. Analiz sürümü", padding=6)
+        # 4. GFG
+        f = ttk.LabelFrame(right, text="4. Ghost Focus Generator (single bounce)", padding=6)
         f.pack(fill="x", pady=3)
-        for k, (val, txt) in enumerate((("ikisi", "İkisi de (iki ayrı PDF)"),
-                                        ("birebir", "Birebir: Narcissus.zpl ile aynı"),
-                                        ("gelismis", "Gelişmiş: ışın ışın, spektral"))):
-            ttk.Radiobutton(f, text=txt, variable=V["surum"], value=val, command=self.update_states).grid(
-                row=0, column=k, sticky="w", padx=(0, 10))
+        ttk.Label(f, text="Ghost reflector coating:").grid(row=0, column=0, sticky="w")
+        ttk.Entry(f, textvariable=V["ghost_kaplama"], width=10).grid(row=0, column=1, sticky="w")
+        ttk.Label(f, text="boş = yüzeyin kendi kaplaması", style="Hint.TLabel").grid(row=0, column=2, sticky="w", padx=4)
 
-        # 5. gelişmiş ayarlar
-        f = ttk.LabelFrame(right, text="5. Gelişmiş sürüm ayarları", padding=6)
-        f.pack(fill="x", pady=3)
-        self.gel_widgets = []
-        rows = (("Alan örnek sayısı:", "alan_sayisi", "0 .. tam alan"),
-                ("Göz bebeği ızgarası (n x n):", "isin", "daire içindeki ışınlar"),
-                ("Dedektör tepkisi:", "tepki", "dalga boyu başına; boş = sabit"),
-                ("Atmosfer geçirgenliği:", "tau_atm", "1 = orijinal varsayım"),
-                ("Bant [um]:", "bant", "alt, üst; boş = ilk / son dalga boyu"))
-        for r, (lbl, key, hint) in enumerate(rows):
-            a = ttk.Label(f, text=lbl)
-            a.grid(row=r, column=0, sticky="w")
-            e = ttk.Entry(f, textvariable=V[key], width=18)
-            e.grid(row=r, column=1, sticky="w")
-            b = ttk.Label(f, text=hint, style="Hint.TLabel")
-            b.grid(row=r, column=2, sticky="w", padx=4)
-            self.gel_widgets += [a, e, b]
-
-        # 6. birebir ayarlar
-        f = ttk.LabelFrame(right, text="6. Birebir sürüm ayarları", padding=6)
+        # 5. Narcissus.zpl
+        f = ttk.LabelFrame(right, text="5. Narcissus.zpl", padding=6)
         f.pack(fill="x", pady=3)
         f.columnconfigure(1, weight=1)
-        a = ttk.Label(f, text="Vignetting Plot ayar dosyası (.CFG):")
-        a.grid(row=0, column=0, sticky="w")
-        e = ttk.Entry(f, textvariable=V["vig_cfg"], width=30)
-        e.grid(row=0, column=1, sticky="we")
-        b = ttk.Button(f, text="Seç...", command=self.choose_cfg)
-        b.grid(row=0, column=2, padx=2)
-        c = ttk.Label(f, text="Boş = lens klasöründe ve Zemax\\Configs'te vig_set.cfg aranır. Makaledeki ayar: Ray Density 50, Field Density 100.",
-                      style="Hint.TLabel", wraplength=520)
-        c.grid(row=1, column=0, columnspan=3, sticky="w")
-        self.bir_widgets = [a, e, b, c]
+        ttk.Label(f, text="vig_set.cfg:").grid(row=0, column=0, sticky="w")
+        ttk.Entry(f, textvariable=V["vig_cfg"], width=30).grid(row=0, column=1, sticky="we")
+        ttk.Button(f, text="Seç...", command=self.choose_cfg).grid(row=0, column=2, padx=2)
+        ttk.Label(f, text="boş = lens klasöründe ve Zemax\\Configs'te aranır",
+                  style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w")
 
         # çalıştır
         f = ttk.Frame(right, padding=(0, 10))
@@ -604,17 +499,6 @@ class App:
 
     # ---------------------------------------------------------------- helpers
     def update_states(self):
-        V = self.v
-        self.e_govde.configure(state="disabled" if V["govde_mce"].get() else "normal")
-        self.e_ortam.configure(state="disabled" if V["ortam_mce"].get() else "normal")
-        oto = V["ghost_kaynagi"].get() == "otomatik"
-        for w in (self.e_gk, self.c_ap, self.e_ka, self.cb_ded, self.c_es, self.c_yc):
-            w.configure(state="normal" if oto else "disabled")
-        surum = V["surum"].get()
-        for w in self.gel_widgets:
-            w.configure(state="normal" if surum in ("gelismis", "ikisi") else "disabled")
-        for w in self.bir_widgets:
-            w.configure(state="normal" if surum in ("birebir", "ikisi") else "disabled")
         self.btn_run.configure(state="disabled" if (self.busy or self.info is None) else "normal")
 
     def log(self, msg):
@@ -663,7 +547,7 @@ class App:
         for c in info["configs"][:8]:
             satir.append("Config %d: %d yüzey, stop = S%d%s, obje (dedektör) mesafesi %.4g, T = %.1f °C%s" % (
                 c["config"], c["n_sur"] + 1, c["stop"], (' "%s"' % c["stop_comment"]) if c["stop_comment"] else "",
-                c["t0"], c["temp"], "" if c["stop"] == 1 else "  -> S1..S%d silinecek" % (c["stop"] - 1)))
+                c["t0"], c["temp"], "" if c["stop"] == 1 else "  -> HATA: stop S1 olmalı"))
         if info["n_cfg"] > 8:
             satir.append("...")
         if any(abs(c["t0"]) > 1e9 for c in info["configs"]):
@@ -690,7 +574,7 @@ class App:
         path = self.loaded_path
         self.txt.delete("1.0", "end")
         self.set_busy(True, "Analiz sürüyor...")
-        self.worker.submit(lambda app, Z: run_job(app, Z, path, ayar, cfg["surum"]), "run")
+        self.worker.submit(lambda app, Z: run_job(app, Z, path, ayar), "run")
 
     def poll(self):
         try:

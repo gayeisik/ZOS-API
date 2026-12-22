@@ -460,11 +460,11 @@ def test_gui_helpers():
     assert ui.parse_configs('1, 3-4', 5) == [1, 3, 4]
     with pytest.raises(ValueError):
         ui.parse_configs('7', 3)
-    cfg = dict(ui.DEFAULTS, govde='290, 300', ortam_mce=True, bant='3 5', tepki='')
+    cfg = dict(ui.DEFAULTS, govde='290, 300')
     a = ui.build_ayar(cfg, 2)
-    assert a['govde'] == [290.0, 300.0] and a['ortam'] == 'MCE' and a['dedektor'] == 80.0
-    assert a['bant'] == (3.0, 5.0) and a['tepki'] is None and a['kaplamaAta'] is None
-    assert a['configler'] is None and a['ghostKaynagi'] == 'otomatik'
+    assert a['govde'] == [290.0, 300.0] and a['ortam'] == 300.0 and a['dedektor'] == 77.0
+    assert a['configler'] is None and a['ghostKaynagi'] == 'otomatik' and a['hazirlik'] == 'makro'
+    assert a['aperturCevir'] is False and a['ghostKaplama'] == '' and a['vigCfg'] is None
 
 
 def test_hazirla_detector_side_after_stop(monkeypatch, tmp_path):
@@ -585,3 +585,27 @@ def test_hazirla_ignored_surface(monkeypatch, tmp_path):
     islem = nc.hazirla(s, Z, yaz=lambda *x: None)
     assert [x.Comment for x in s.LDE.s].count('ignored') == 0
     assert any('Ignore edilmis' in x for x in islem)
+
+
+def test_hazirla_makro(monkeypatch, tmp_path):
+    Z = _install(monkeypatch)
+    # 0 dedektor, 1 stop, 2-3 Si pencere, 4 dummy-oncesi hava, 5 dummy, 6 Ge, 7 hava, 8 ignore, 9 ZnSe, 10 hava, 11 img
+    lde = [['', '', 2.0, '', 'Standard'], ['', '', 1.5, 'cold stop', 'Standard'],
+           ['SILICON', 'AR', 1.0, 'pencere', 'Standard'], ['', 'AR', 4.0, '', 'Standard'],
+           ['', '', 3.0, '', 'Standard'], ['', '', 2.0, 'dummy', 'Standard'],
+           ['GERMANIUM', 'AR', 5.0, '', 'Standard'], ['', 'AR', 6.0, '', 'Standard'],
+           ['ZNSE', 'AR', 1.0, 'ign', 'Standard'],
+           ['ZNSE', 'AR', 4.0, '', 'Standard'], ['', 'AR', 20.0, '', 'Standard'], ['', '', 0.0, '', 'Standard']]
+    s = _Sys(_lens(tmp_path, lde=lde, stop=1))
+    s.LDE.s[8].TypeData = types.SimpleNamespace(IgnoreSurface=True)
+    islem = nc.hazirla_makro(s, Z, last=3, yaz=lambda *x: None)
+    # ignore silinir (pencere numaralari etkilenmez), pencere t/n ile S1'e, S2(hava)-S3(dummy) birlesir
+    assert s.LDE.s[1].Thickness == pytest.approx(1.5 + 1.0 / 3.4 + 4.0)
+    assert 'ign' not in [x.Comment for x in s.LDE.s] and 'pencere' not in [x.Comment for x in s.LDE.s]
+    assert 'dummy' not in [x.Comment for x in s.LDE.s]
+    assert [x.Material for x in s.LDE.s] == ['', '', '', 'GERMANIUM', '', 'ZNSE', '', '']
+    assert s.LDE.s[2].Thickness == pytest.approx(3.0 + 2.0)
+    assert any('Ignore' in x for x in islem)
+    s2 = _Sys(_lens(tmp_path, lde=lde, stop=4))
+    with pytest.raises(nc.NarcissusHata):
+        nc.hazirla_makro(s2, Z, last=0, yaz=lambda *x: None)

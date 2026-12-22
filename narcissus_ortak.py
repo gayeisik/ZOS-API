@@ -754,6 +754,99 @@ def tek_yansima_kur(LDE, s, mats, kalin):
     return ayna
 
 
+def hazirla_makro(system, Z, last=0, yaz=print):
+    """narcissus_prepare_v2.ZPL'in birebir karsiligi (config secimi ve 'Set maximum diameter' disinda;
+    onlar otomatik_hazirla'da, tek config'e indirilmeden once yapilir). Sira ve donguler makrodaki gibidir:
+      DELETEMFO ALL, REMOVEVARIABLES
+      label is_stop_1      : stop yuzey 1 degilse durur ("Make the first surface aperture STOP!")
+      label ignored_surfaces: m = 2..nsurf-1 icin CF, TF (egrilik, kalinlik fixed); ignore edilmisse silinir
+      label detector       : i = 2..last icin thickness_counter += THIC(2)/INDX(2); DELETE 2;
+                             sonra SURP 1, THIC, thickness_counter + THIC(1)
+      label delete_dummy   : k = 2..nsurf-3; k ve k+1'in malzemesi bossa THIC(k) += THIC(k+1), DELETE k+1
+    'last' makrodaki gibi orijinal (ignore silinmeden onceki) yuzey numarasidir."""
+    LDE = system.LDE
+    islem = []
+    if int(system.MCE.NumberOfConfigurations) != 1:
+        raise NarcissusHata('Hazirlik tek config\'lik sistemde yapilir.')
+    try:
+        system.MFE.DeleteAllRows()
+    except Exception:
+        pass
+    try:
+        system.Tools.RemoveAllVariables()
+    except Exception:
+        pass
+
+    # is_stop_1
+    if int(LDE.StopSurface) != 1:
+        raise NarcissusHata('Make the first surface aperture STOP! (stop = S%d)' % int(LDE.StopSurface))
+
+    # ignored_surfaces (ZPL FOR dongusu, icerde m degistirilerek)
+    nsurf = nsur(system)
+    counter = 0
+    m = 2
+    while m <= nsurf - 1:
+        if m <= nsur(system) - 1:
+            srf = LDE.GetSurfaceAt(m)
+            for ad_ in ('RadiusCell', 'ThicknessCell'):
+                try:
+                    getattr(srf, ad_).MakeSolveFixed()
+                except Exception:
+                    pass
+            try:
+                yok_say = bool(srf.TypeData.IgnoreSurface)
+            except Exception:
+                yok_say = False
+            if yok_say:
+                islem.append('Ignore edilmis yuzey silindi: %s.' % _yuzey_adi(srf, m))
+                LDE.RemoveSurfaceAt(m)
+                m -= 1
+                counter += 1
+        if counter + m == nsurf - 1:
+            m = nsurf - 1
+        m += 1
+
+    # detector
+    last = int(last or 0)
+    if last >= 2:
+        if last >= nsur(system):
+            raise NarcissusHata('Dedektor penceresinin son yuzeyi (S%d) gecersiz: sistemde %d yuzey var.'
+                                % (last, nsur(system) + 1))
+        thickness_counter = 0.0
+        silinen = []
+        for _i in range(2, last + 1):
+            thickness_counter += float(LDE.GetSurfaceAt(2).Thickness) / _indis(system, Z, 2)
+            silinen.append(_yuzey_adi(LDE.GetSurfaceAt(2), _i))
+            LDE.RemoveSurfaceAt(2)
+        t1 = float(LDE.GetSurfaceAt(1).Thickness)
+        LDE.GetSurfaceAt(1).Thickness = thickness_counter + t1
+        islem.append('Dedektor penceresi silindi (%s); S1 kalinligi %.4f -> %.4f (sum THIC/INDX).'
+                     % (', '.join(silinen), t1, thickness_counter + t1))
+    else:
+        islem.append('No window')
+
+    # delete_dummy
+    nsurf = nsur(system)
+    counter = 0
+    k = 2
+    while k <= nsurf - 3:
+        if k + 1 <= nsur(system) - 1:
+            g1 = str(LDE.GetSurfaceAt(k).Material).strip()
+            g2 = str(LDE.GetSurfaceAt(k + 1).Material).strip()
+            if g1 == '' and g2 == '':
+                t = float(LDE.GetSurfaceAt(k + 1).Thickness)
+                islem.append('Dummy yuzey silindi: %s (kalinligi %.4f S%d\'ye eklendi).'
+                             % (_yuzey_adi(LDE.GetSurfaceAt(k + 1), k + 1), t, k))
+                _kalinlik_ekle(system, k, t)
+                LDE.RemoveSurfaceAt(k + 1)
+                k -= 1
+                counter += 1
+        if counter + k == nsurf - 3:
+            k = nsurf - 3
+        k += 1
+    return islem
+
+
 def ghost_uret(app, Z, hazir_yol, klasor, kaplama='I.99', apertur=True, yaz=print):
     """Hazir sistemden tek yansimali ghost dosyalari uretir: yuzey s = 2 .. goruntu-1 icin
       1. tek_yansima_kur: Ss ayna, donus yolunda S(s-1)..S1 kopyalari, goruntu = dedektor duzlemi
@@ -773,7 +866,8 @@ def ghost_uret(app, Z, hazir_yol, klasor, kaplama='I.99', apertur=True, yaz=prin
         with SistemAc(app, hazir_yol) as g:
             LDE = g.LDE
             ayna = tek_yansima_kur(LDE, s, mats, kalin)
-            ayna.Coating = kaplama
+            if kaplama:                         # bos: yuzeyin tasarimdaki kaplamasi kalir
+                ayna.Coating = kaplama
             if apertur:
                 img = LDE.GetSurfaceAt(nsur(g))
                 _hucre_sabitle(img, 'SemiDiameterCell')
@@ -781,7 +875,7 @@ def ghost_uret(app, Z, hazir_yol, klasor, kaplama='I.99', apertur=True, yaz=prin
                 LDE.RunTool_ConvertSemiDiametersToCircularApertures()
             g.SaveAs(hedef)
     yaz('  %d ghost dosyasi uretildi (yuzey 2..%d, yansitici kaplama %s%s).'
-        % (len(yuzeyler), n_sur - 1, kaplama, ', dairesel aperturler' if apertur else ''))
+        % (len(yuzeyler), n_sur - 1, kaplama or 'tasarimdaki', ', dairesel aperturler' if apertur else ''))
     return yuzeyler
 
 
@@ -814,10 +908,13 @@ def otomatik_hazirla(app, Z, nominal, n_cfg, configler, ayar, yaz=print):
                         _yari_cap_ata(s, yari_cap)
                     s.SaveAs(tek)
             with SistemAc(app, tek) as s:
-                satirlar = hazirla(s, Z, ayar.get('kaplamaAta') or None, yaz, ayar.get('dedektorSonYuzey') or 0,
-                                   bool(ayar.get('esdegerHava', True)))
+                if ayar.get('hazirlik') == 'makro':
+                    satirlar = hazirla_makro(s, Z, ayar.get('dedektorSonYuzey') or 0, yaz)
+                else:
+                    satirlar = hazirla(s, Z, ayar.get('kaplamaAta') or None, yaz, ayar.get('dedektorSonYuzey') or 0,
+                                       bool(ayar.get('esdegerHava', True)))
                 s.SaveAs(narc)
-            ghost_uret(app, Z, narc, klasor, ayar.get('ghostKaplama') or 'I.99',
+            ghost_uret(app, Z, narc, klasor, ayar.get('ghostKaplama', 'I.99'),
                        bool(ayar.get('aperturCevir', False)), yaz)
         except NarcissusHata as e:
             yaz('Config %d hazirlanamadi: %s' % (c, e))
@@ -894,7 +991,7 @@ def calistir(app, Z, TheSystem, ayar, analizler, yaz=print):
             pdfler[ad_] = None
             continue
         ek = ['Ghost dosyalari: %s.' % ('kodla uretildi (tek yansima, yansitici kaplama %s%s)'
-                                         % (ayar.get('ghostKaplama') or 'I.99',
+                                         % (ayar.get('ghostKaplama', 'I.99') or 'tasarimdaki',
                                             ', yari caplar dairesel aperture cevrildi' if ayar.get('aperturCevir', False)
                                             else '') if kaynak == 'otomatik' else 'Ghost Focus Generator ile elle uretildi')]
         pdfler[ad_] = rapor_yaz(sonuclar[ad_], os.path.join(kok, pdf_adi), baslik, nominal, list(yontem) + ek,
