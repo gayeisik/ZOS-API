@@ -244,6 +244,23 @@ def uc_basamak(*eksenler):
         e.set_major_formatter(FormatStrFormatter('%.3f'))
 
 
+def makro_eksen(ax, x_max, y_lo, y_hi):
+    """Narcissus.zpl'deki eksenler: PLOT RANGEX 0, maks alan; TICK alan/13 ve (y araligi)/10.
+    Boylece en ust y etiketi tam maksimum degerdir (makrodaki 0.475 gibi), etiketler 3 basamak."""
+    from matplotlib.ticker import FormatStrFormatter
+    x_max = float(x_max) if x_max and x_max > 0 else 1.0
+    if not y_hi > y_lo:
+        y_hi = y_lo + 1e-6
+    ax.set_xlim(0, x_max)
+    ax.set_ylim(y_lo, y_hi)
+    ax.set_xticks(np.linspace(0, x_max, 14))
+    ax.set_yticks(np.linspace(y_lo, y_hi, 11))
+    ax.xaxis.set_major_formatter(FormatStrFormatter('%.3f'))
+    ax.yaxis.set_major_formatter(FormatStrFormatter('%.3f'))
+    for t in ax.get_xticklabels():
+        t.set_rotation(45)
+
+
 class SistemAc:
     """Lens dosyasini ana sisteme dokunmadan ayri sistem olarak acar (LoadNewSystem).
     OpticStudio buna izin vermezse (or. bazi Interactive Extension kurulumlari) dosya ana
@@ -1058,7 +1075,8 @@ def _iki_grafik(baslik, ust, alt=None):
     return fig
 
 
-def _cizgi(fv, egriler, etiketler, baslik, xl, yl='NITD (K)'):
+def _cizgi(fv, egriler, etiketler, baslik, xl, yl='NITD (K)', y_alt=None, pay=0.0001):
+    """y_alt: eksenin alt siniri (None = egrilerin en kucugu); ust sinir = en buyuk + pay (makrodaki gibi)."""
     def ciz(ax):
         renk = zc.lines(len(egriler))
         for k, (y, e) in enumerate(zip(egriler, etiketler)):
@@ -1066,7 +1084,10 @@ def _cizgi(fv, egriler, etiketler, baslik, xl, yl='NITD (K)'):
         ax.set_title(baslik, fontsize=10)
         ax.set_xlabel(xl, fontsize=9)
         ax.set_ylabel(yl, fontsize=9)
-        uc_basamak(ax.yaxis)
+        lo = float(np.min(egriler)) if y_alt is None else y_alt
+        makro_eksen(ax, float(np.max(fv)), lo, float(np.max(egriler)) + pay)
+        for t in ax.get_xticklabels():
+            t.set_fontsize(7)
     return ciz
 
 
@@ -1142,7 +1163,7 @@ def rapor_yaz(sonuclar, pdf_yol, baslik, lens_yol, yontem_satirlari, eksikler=()
         on_s = r['nitd'][:, :1] - r['nitd']
         sayfalar.append(_iki_grafik(
             'CONFIG %d - YÜZEY KATKILARI' % c,
-            _cizgi(fv, list(r['nitd']), et, 'Yüzey NITD katkıları (off-axis ref.)', xl),
+            _cizgi(fv, list(r['nitd']), et, 'Yüzey NITD katkıları (off-axis ref.)', xl, y_alt=0.0),
             _cizgi(fv, list(on_s), et, 'Yüzey NITD katkıları (on-axis ref.)', xl)))
 
         def fpa(ax, r=r):
@@ -1153,7 +1174,7 @@ def rapor_yaz(sonuclar, pdf_yol, baslik, lens_yol, yontem_satirlari, eksikler=()
             ax.grid(False)
         sayfalar.append(_iki_grafik(
             'CONFIG %d - TOPLAM NITD' % c,
-            _cizgi(fv, [r['off_axis'], r['on_axis']], ['off-axis ref.', 'on-axis ref.'], 'Toplam NITD', xl),
+            _cizgi(fv, [r['off_axis'], r['on_axis']], ['off-axis ref.', 'on-axis ref.'], 'Toplam NITD', xl, pay=0.0),
             fpa))
 
         h, d, a = r['temps']

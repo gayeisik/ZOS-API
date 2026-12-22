@@ -224,8 +224,8 @@ def plot_all(fields, nitd, off_axis, on_axis, temps, first_surface=2, show=True,
     fig, ax = plt.subplots(figsize=(9, 6))
     for s in range(n_surf):
         ax.plot(fields, nitd[s], label=labels[s])
-    ax.set(title="Surface NITD Contributions (off-axis reference)", xlabel="Field", ylabel="NITD(K)",
-           xlim=(0, fields[-1]), ylim=(0, nitd.max() + 0.0001))
+    ax.set(title="Surface NITD Contributions (off-axis reference)", xlabel="Field", ylabel="NITD(K)")
+    nc.makro_eksen(ax, fields[-1], 0.0, nitd.max() + 0.0001)
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.5)); ax.text(0.01, 0.98, comm, transform=ax.transAxes, va="top", fontsize=8)
     nc.uc_basamak(ax.yaxis)
     figs.append(("1_surface_nitd_offaxis", fig))
@@ -235,8 +235,8 @@ def plot_all(fields, nitd, off_axis, on_axis, temps, first_surface=2, show=True,
     fig, ax = plt.subplots(figsize=(9, 6))
     for s in range(n_surf):
         ax.plot(fields, on_surf[s], label=labels[s])
-    ax.set(title="Surface NITD Contributions (on-axis reference)", xlabel="Field", ylabel="NITD(K)",
-           xlim=(0, fields[-1]), ylim=(on_surf.min(), on_surf.max() + 0.0001))
+    ax.set(title="Surface NITD Contributions (on-axis reference)", xlabel="Field", ylabel="NITD(K)")
+    nc.makro_eksen(ax, fields[-1], on_surf.min(), on_surf.max() + 0.0001)
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.5)); ax.text(0.01, 0.98, comm, transform=ax.transAxes, va="top", fontsize=8)
     nc.uc_basamak(ax.yaxis)
     figs.append(("2_surface_nitd_onaxis", fig))
@@ -263,7 +263,8 @@ def plot_all(fields, nitd, off_axis, on_axis, temps, first_surface=2, show=True,
     ax.plot(fields, off_axis, label="offAxis Ref")
     ax.plot(fields, on_axis, label="onAxis Ref")
     lo, hi = min(off_axis.min(), on_axis.min()), max(off_axis.max(), on_axis.max())
-    ax.set(title="Total NITD", xlabel="Field", ylabel="NITD(K)", xlim=(0, fields[-1]), ylim=(lo, hi if hi > lo else lo + 1e-6))
+    ax.set(title="Total NITD", xlabel="Field", ylabel="NITD(K)")
+    nc.makro_eksen(ax, fields[-1], lo, hi)
     ax.legend(); ax.text(0.01, 0.98, comm, transform=ax.transAxes, va="top", fontsize=8)
     nc.uc_basamak(ax.yaxis)
     figs.append(("5_total_nitd", fig))
