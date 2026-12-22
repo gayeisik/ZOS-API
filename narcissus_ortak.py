@@ -114,6 +114,39 @@ def analysis_text(system, Z, analysis_id, cfg_file=None):
         ana.Close()
 
 
+def vig_cfg_bul(app, lens_klasor, yaz=print):
+    """Vignetting Plot ayar dosyasi verilmediyse makronun kullandigi ayari arar.
+    Makro nominal icin GETTEXTFILE ..., Vig, "vig_set.cfg", 2 kullanir; ghost dosyalarinda ayar vermez ve
+    OpticStudio'da 'Save' ile kaydedilmis varsayilan ayar (Ray Density, Field Density) gecerli olur.
+    ZOS-API'nin New_Analysis'i bu kaydedilmis ayari her zaman almaz; ayar dosyasi bulunamazsa fabrika ayari
+    (az sayida alan noktasi) kullanilir ve egriler koseli cikar.
+    Arama sirasi: lens klasoru ve iki ust klasoru (NARCISSUS/Config_c icin), sonra <Zemax>/Configs;
+    dosya adlari vig_set.cfg, VIG.CFG."""
+    adaylar = []
+    k = os.path.abspath(lens_klasor)
+    for _ in range(3):
+        adaylar.append(k)
+        k = os.path.dirname(k)
+    try:
+        adaylar.append(os.path.join(str(app.ZemaxDataDir), 'Configs'))
+    except Exception:
+        pass
+    for kl in adaylar:
+        try:
+            adlar = {a.lower(): a for a in os.listdir(kl)}
+        except OSError:
+            continue
+        for ad in ('vig_set.cfg', 'vig.cfg'):
+            if ad in adlar:
+                yol = os.path.join(kl, adlar[ad])
+                yaz('Vignetting Plot ayari: %s' % yol)
+                return yol
+    yaz('UYARI: Vignetting Plot ayar dosyasi (vig_set.cfg) bulunamadi; OpticStudio fabrika ayari kullaniliyor. '
+        'Egriler koseli ve makrodan farkli cikabilir: arayuzde makaledeki ayarla (Ray Density 50, Field '
+        'Density 100) kaydedilmis .CFG dosyasini verin.')
+    return None
+
+
 def _read_next(data, n_out):
     """pythonnet surumune gore out parametreleri: once argumansiz, olmazsa yer tutucularla."""
     try:

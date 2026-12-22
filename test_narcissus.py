@@ -559,3 +559,16 @@ def test_zpl_sval_virgul():
     txt = '\n'.join(['h'] * 12 + ['0,000000   1,000000', '2,133333   0,812500', '4,266667   0,250000'])
     f, v = nb.parse_vignetting_zpl(txt)
     assert list(f) == pytest.approx([0, 2.133333, 4.266667]) and list(v) == pytest.approx([1, 0.8125, 0.25])
+
+
+def test_vig_cfg_bul(tmp_path):
+    kok = tmp_path / 'lens'
+    cfg = kok / 'NARCISSUS' / 'Config_1'
+    cfg.mkdir(parents=True)
+    app = types.SimpleNamespace(ZemaxDataDir=str(tmp_path / 'zemax'))
+    assert nc.vig_cfg_bul(app, str(cfg), yaz=lambda *x: None) is None
+    (tmp_path / 'zemax' / 'Configs').mkdir(parents=True)
+    (tmp_path / 'zemax' / 'Configs' / 'VIG.CFG').write_text('x')
+    assert nc.vig_cfg_bul(app, str(cfg), yaz=lambda *x: None).endswith('VIG.CFG')
+    (kok / 'Vig_Set.CFG').write_text('x')                # lens klasorundeki once gelir
+    assert nc.vig_cfg_bul(app, str(cfg), yaz=lambda *x: None) == str(kok / 'Vig_Set.CFG')

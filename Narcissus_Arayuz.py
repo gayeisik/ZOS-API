@@ -576,7 +576,7 @@ class App:
         e.grid(row=0, column=1, sticky="we")
         b = ttk.Button(f, text="Seç...", command=self.choose_cfg)
         b.grid(row=0, column=2, padx=2)
-        c = ttk.Label(f, text="Boş = OpticStudio'nun varsayılan ayarı. Makaledeki örnek: Ray Density 50, Field Density 100.",
+        c = ttk.Label(f, text="Boş = lens klasöründe ve Zemax\\Configs'te vig_set.cfg aranır. Makaledeki ayar: Ray Density 50, Field Density 100.",
                       style="Hint.TLabel", wraplength=520)
         c.grid(row=1, column=0, columnspan=3, sticky="w")
         self.bir_widgets = [a, e, b, c]

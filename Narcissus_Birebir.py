@@ -59,8 +59,10 @@ ayar = dict(
     govde=300.0,             # govde sicakligi [K]: sayi, config basina liste ya da 'MCE' (config'in sistem sicakligi)
     dedektor=80.0,           # dedektor sicakligi [K]: sayi ya da config basina liste
     ortam=300.0,             # ortam sicakligi [K]: sayi, liste ya da 'MCE'
-    vigCfg=None,             # nominal lens icin Vignetting Plot ayar dosyasi (orijinaldeki 'vig_set.cfg')
-    vigCfgGhost=None,        # ghost dosyalari icin ayar dosyasi (orijinalde verilmez -> varsayilan ayar)
+    vigCfg=None,             # nominal lens icin Vignetting Plot ayar dosyasi (orijinaldeki 'vig_set.cfg');
+                             # None: lens klasorunde / ust klasorlerde / <Zemax>/Configs'te vig_set.cfg aranir
+    vigCfgGhost=None,        # ghost dosyalari icin ayar dosyasi; None: vigCfg ile ayni (makrodaki kaydedilmis
+                             # varsayilan ayarin karsiligi)
     kopyalariYenile=False,   # True: ghost dosyasi olmayan configlerin kopyalarini yeniden yaz
     grafikGoster=False,      # True: her config'in 6 grafigini ekranda da ac
 )
@@ -366,6 +368,10 @@ def run_config(app, Z, sys0, h_temp, d_temp, a_temp, vig_cfg=None, vig_cfg_ghost
 
     # --- Nominal vignetting -> alan ornek sayisi
     VIG = Z.Analysis.AnalysisIDM.VignettingDiagramSettings
+    if not vig_cfg:
+        vig_cfg = nc.vig_cfg_bul(app, path)
+    if not vig_cfg_ghost:
+        vig_cfg_ghost = vig_cfg      # makroda ghost'lar 'Save' ile kaydedilmis varsayilan ayari kullanir
     fields0, _ = parse_vignetting_zpl(nc.analysis_text(sys0, Z, VIG, vig_cfg))
     field_sample = len(fields0)
 
