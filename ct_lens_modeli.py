@@ -192,12 +192,13 @@ def _kareler(yol):
             yield f
 
 
-def video_oku(yol, kirp=None):
-    """Kesit kaydırma videosunu [kare, satır, sütun] (8 bit) hacme çevirir."""
+def video_tara(yol, kirp=None):
+    """Kare sayısını ve parçanın bulunduğu bölgeyi bulur: n, (y0, y1, x0, x1)."""
     yol = Path(yol)
     n = top = kare = enb = onceki = None
     renkli, durgun = 0.0, 0
-    for i, f in enumerate(_kareler(yol)):                        # 1. geçiş: parça nerede?
+    print(f"{yol.name} taranıyor...", flush=True)
+    for i, f in enumerate(_kareler(yol)):
         g = f.to_ndarray(format="gray")
         x = g.astype(np.float32)
         if i == 0:
@@ -231,21 +232,28 @@ def video_oku(yol, kirp=None):
         dy, dx = ndi.find_objects(etiket)[int(np.argmax(sayi)) - 1]
         pay = 8
         y0, y1, x0, x1 = max(0, dy.start - pay), min(H, dy.stop + pay), max(0, dx.start - pay), min(W, dx.stop + pay)
-    V = np.empty((n, y1 - y0, x1 - x0), np.uint8)
-    for i, f in enumerate(_kareler(yol)):
-        V[i] = f.to_ndarray(format="gray")[y0:y1, x0:x1]
     print(f"{yol.name}: {n} kare, {W}x{H}; kullanılan bölge (--kirp): {x0} {y0} {x1 - x0} {y1 - y0}")
     if durgun > 0.05 * n:
         print(f"  UYARI: {durgun} kare bir öncekiyle aynı. Video ortasında duraklama varsa eksen ölçüleri bozulur.")
     if renkli > 0.002:
         print("  UYARI: görüntüde renkli çizgi/yazı var; parçanın üstünden geçiyorsa ölçümü etkileyebilir.")
-    return V
+    return n, (y0, y1, x0, x1)
 
 
-def _profil(V, eksen):
-    """Eksen boyunca toplam gri değerin değişimi (aynı parça her görünüşte aynı profili verir)."""
-    p = V.mean(axis=tuple(i for i in range(3) if i != eksen), dtype=np.float64)
-    return p - np.percentile(p, 2)
+def video_oku(yol, n, bolge, hacim=True):
+    """Hacim [kare, satır, sütun] (8 bit; hacim=False ise None) ve üç eksendeki gri profiller.
+    Profil: eksen boyunca toplam gri; aynı parça her görünüşte aynı profili verir."""
+    y0, y1, x0, x1 = bolge
+    V = np.empty((n, y1 - y0, x1 - x0), np.uint8) if hacim else None
+    P = [np.zeros(n), np.zeros(y1 - y0), np.zeros(x1 - x0)]
+    for i, f in enumerate(_kareler(yol)):
+        g = f.to_ndarray(format="gray")[y0:y1, x0:x1]
+        if hacim:
+            V[i] = g
+        P[1] += g.mean(axis=1)
+        P[2] += g.mean(axis=0)
+        P[0][i] = g.mean()
+    return V, [p - np.percentile(p, 2) for p in P]
 
 
 def _profil_esle(p, q):
@@ -270,39 +278,51 @@ def _profil_esle(p, q):
     return en
 
 
-def kare_araligi(ana, digerleri):
-    """Ana videonun kare aralığı / piksel boyu oranını diğer görünüşlerden bulur."""
-    P, sonuc = [_profil(ana, i) for i in range(3)], []
-    for ad, V in digerleri:
-        Q, en = [_profil(V, 1), _profil(V, 2)], (-1, 1, 1)
+def kare_araligi(P, digerleri):
+    """Ana videonun kare aralığı / piksel boyu oranını diğer görünüşlerin profillerinden bulur."""
+    sonuc = []
+    for ad, D in digerleri:
+        Q, en = D[1:], (-1, 1, 1)
         for i in (0, 1):                                         # kaydırma ekseni satır mı sütun mu?
             us, a = _profil_esle(P[0], Q[i])
             ux, c = max(_profil_esle(P[1], Q[1 - i]), _profil_esle(P[2], Q[1 - i]))
             en = max(en, (min(us, ux), a / c, i))
         print(f"  {ad}: kare aralığı = {en[1]:.4f} piksel (uyum %{100 * en[0]:.0f})")
-        if en[0] >= 0.85:
-            sonuc.append(en[:2])
-        else:
-            print("    uyum düşük: kullanılmadı (farklı ölçü/kırpma ya da kesit kaydırma videosu değil)")
-    if not sonuc:
+        sonuc.append(en[:2])
+    iyi = [q for q in sonuc if q[0] >= 0.85]
+    if not iyi and len(sonuc) > 1:                               # bağımsız iki görünüş aynı değeri buldu mu?
+        k = [q[1] for q in sonuc]
+        if max(k) / min(k) < 1.005 and min(q[0] for q in sonuc) > 0.3:
+            iyi = sonuc
+            print("  Uyum düşük ama görünüşler aynı değeri veriyor: kabul edildi.")
+    if not iyi:
         return None
-    u, k = np.array(sonuc).T
+    u, k = np.array(iyi).T
     if len(k) > 1 and np.ptp(k) > 0.02 * k.mean():
         print("  UYARI: iki görünüş farklı kare aralığı veriyor; bilinen iki yönde ölçü alıp kontrol edin.")
-    return float(np.average(k, weights=u))
+    k = float(np.average(k, weights=u))
+    print(f"  Kullanılan kare aralığı: {k:.4f} piksel")
+    return k
 
 
 def videolari_oku(yollar, kirp=None, ana=None, oran_gerekli=True):
     """Döndürür: hacim ve oran (x, y, z); oran bulunamazsa None."""
     if ana is not None and not 1 <= ana <= len(yollar):
         raise SystemExit(f"--ana 1 ile {len(yollar)} arasında olmalı.")
-    H = [video_oku(y, kirp if (len(yollar) == 1 or i + 1 == ana) else None) for i, y in enumerate(yollar)]
-    i = ana - 1 if ana else int(np.argmax([len(v) for v in H]))
-    print(f"Hacim '{Path(yollar[i]).name}' videosundan kuruluyor (değiştirmek için --ana 1/2/3).")
+    if ana and not oran_gerekli:                                 # yalnız seçilen video gerekli
+        yollar, ana = [yollar[ana - 1]], 1
+    T = [video_tara(y, kirp if (len(yollar) == 1 or i + 1 == ana) else None) for i, y in enumerate(yollar)]
+    i = ana - 1 if ana else int(np.argmax([t[0] for t in T]))
+    print(f"Hacim '{Path(yollar[i]).name}' videosundan kuruluyor (değiştirmek için --ana 1/2/3).", flush=True)
+    V, P = video_oku(yollar[i], *T[i])
     k = None
-    if oran_gerekli:
-        k = kare_araligi(H[i], [(Path(y).name, v) for j, (y, v) in enumerate(zip(yollar, H)) if j != i])
-    return H[i], [1.0, 1.0, k] if k else None
+    if oran_gerekli and len(yollar) > 1:                         # diğer videolar bellekte tutulmaz
+        print("Kare aralığı diğer görünüşlerden hesaplanıyor...", flush=True)
+        k = kare_araligi(P, [(Path(y).name, video_oku(y, *t, hacim=False)[1])
+                             for j, (y, t) in enumerate(zip(yollar, T)) if j != i])
+    if k:
+        print(f"  Sonraki sefer hızlı açmak için komutun sonuna ekleyin:  --ana {i + 1} --oran 1 1 {k:.4f}")
+    return V, [1.0, 1.0, k] if k else None
 
 
 def _blok_ortalama(V, adim):
@@ -1762,7 +1782,42 @@ def yol_sor():
     return [y for y in yol if y]
 
 
+def pencereyi_calistir(pr):
+    """Kesit penceresini açar ve kullanıcı kapatana kadar bekler; açılamazsa nedenini yazar."""
+    import time
+    import matplotlib
+    import matplotlib.pyplot as plt
+    etkilesimsiz = {"agg", "pdf", "ps", "svg", "cairo", "template"}
+    if plt.get_backend().lower() in etkilesimsiz:
+        hata = []
+        for ad in ("TkAgg", "QtAgg"):
+            try:
+                plt.switch_backend(ad)
+                break
+            except Exception as h:
+                hata.append(f"  {ad}: {h}")
+        else:
+            raise SystemExit("PENCERE AÇILAMIYOR: Python'da pencere desteği (Tk/Qt) bulunamadı.\n" + "\n".join(hata)
+                             + "\nÇözüm:  python -m pip install PySide6   sonra yeniden çalıştırın.")
+    print("Pencere açılıyor... (görünmezse görev çubuğuna bakın; program pencere kapanınca biter)", flush=True)
+    w = Pencere(pr)                                              # referans tutulmalı, yoksa düğmeler ölür
+    durum = dict(kapandi=False, cizildi=False)
+    w.fig.canvas.mpl_connect("close_event", lambda e: durum.update(kapandi=True))
+    w.fig.canvas.mpl_connect("draw_event", lambda e: durum.update(cizildi=True))
+    t = time.time()
+    plt.show(block=True)
+    while not durum["kapandi"] and plt.fignum_exists(w.fig.number):   # show() erken döndüyse beklemeyi sürdür
+        plt.pause(0.1)
+    if not durum["cizildi"] or time.time() - t < 2:
+        print(f"UYARI: pencere {time.time() - t:.1f} sn içinde kapandı. Bilgi: matplotlib {matplotlib.__version__}, "
+              f"{plt.get_backend()}, Python {sys.version.split()[0]}")
+    else:
+        print("Pencere kapatıldı, program bitti.")
+
+
 def main():
+    import faulthandler
+    faulthandler.enable()                                        # sessiz çökmelerde neden yazılsın
     a = argparse.ArgumentParser(description="Tomografiden 3D model, ölçüm ve lens tahmini")
     a.add_argument("yol", nargs="*", help="klasör, dosya, 'demo' ya da birkaç video")
     a.add_argument("--voksel", nargs=3, type=float, metavar=("X", "Y", "Z"), help="voksel boyu (mm)")
@@ -1821,7 +1876,7 @@ def main():
             print("Not: --oran, dosyadaki kesit aralığının yerine kullanılıyor.")
     print(f"Hacim: {V.shape[2]} x {V.shape[1]} x {V.shape[0]}  ölçek: "
           + (f"{pr.olcek:.5f} mm/piksel ({pr.olcek_kaynak})" if pr.olcek else "yok (referans seçin)"))
-    Pencere(pr).plt.show()
+    pencereyi_calistir(pr)
 
 
 if __name__ == "__main__":
