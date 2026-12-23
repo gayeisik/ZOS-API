@@ -12,7 +12,7 @@ NE YAPAR
      aralıkları hesaplanır; temiz (idealleştirilmiş) 3D mercek modeli üretilir.
 
 KURULUM
-  pip install numpy scipy scikit-image matplotlib pyvista tifffile imageio pydicom av
+  pip install numpy scipy matplotlib pyvista tifffile imageio pydicom av
 
 ÇALIŞTIRMA
   python ct_lens_modeli.py                 dosya/klasör seçme penceresi açılır
@@ -178,7 +178,7 @@ def _kareler(yol):
     with av.open(str(yol)) as c:
         if not c.streams.video:
             raise SystemExit(f"Videoda görüntü akışı yok: {yol}")
-        c.streams.video[0].thread_type = "AUTO"
+        c.streams.video[0].codec_context.thread_type = "AUTO"
         for f in c.decode(video=0):
             yield f
 
@@ -310,17 +310,25 @@ def _blok_ortalama(V, adim):
 
 # ==================== PARÇALARA AYIRMA VE 3D AĞ ====================
 def esik_bul(W):
-    """Hava | cam/hafif malzeme | metal ayrımı için iki eşik."""
-    from skimage.filters import threshold_multiotsu
+    """Hava | cam/hafif malzeme | metal ayrımı için iki eşik (3 sınıflı Otsu)."""
     x = W.ravel()[::max(1, W.size // 2_000_000)]
     alt, ust = np.percentile(x, [0.1, 99.9])
-    return [float(t) for t in threshold_multiotsu(np.clip(x, alt, ust), classes=3, nbins=256)]
+    h, kenar = np.histogram(np.clip(x, alt, ust), 256)
+    orta = (kenar[1:] + kenar[:-1]) / 2
+    w, m = np.r_[0, np.cumsum(h / h.sum())], np.r_[0, np.cumsum(h / h.sum() * orta)]
+    # S[i, j]: i..j-1 kutularından oluşan sınıfın (toplam)^2 / ağırlık katkısı
+    dw = w[None, :] - w[:, None]
+    S = np.where(dw > 1e-12, (m[None, :] - m[:, None])**2 / np.where(dw > 1e-12, dw, 1), 0)
+    i, j = np.triu_indices(257, 1)
+    ic = (i > 0) & (j < 256)
+    i, j = i[ic], j[ic]
+    en = int(np.argmax(S[0, i] + S[i, j] + S[j, 256]))
+    return [float(orta[i[en] - 1]), float(orta[j[en] - 1])]
 
 
 def parcalara_ayir(V, oran, esikler=None, en_buyuk=AG_BOYUTU):
     """Bağlı her parçanın üçgen ağını çıkarır. Koordinatlar piksel (x, y, z)."""
     import pyvista as pv
-    from skimage.measure import marching_cubes
     boy = np.array(V.shape) * oran[::-1]
     a = max(1.0, boy.max() / en_buyuk)
     adim = tuple(int(max(1, round(a / o))) for o in oran[::-1])
@@ -359,14 +367,16 @@ def parcalara_ayir(V, oran, esikler=None, en_buyuk=AG_BOYUTU):
                 bolge &= ~haric[dilim]
             w = np.where(bolge, W[dilim], hava)
             ic = np.median(W[dilim][etiket[dilim] == i])
-            try:                                                # yüzey: hava ile parçanın tam ortası
-                v, f, _, _ = marching_cubes(w, (hava + ic) / 2)
-            except ValueError:
+            # yüzey: hava ile parçanın tam ortası
+            g = pv.ImageData(dimensions=w.shape[::-1], spacing=aralik[::-1],
+                             origin=(np.array([q.start for q in dilim]) * aralik + kayma)[::-1])
+            g["gri"] = w.ravel()
+            ag = g.contour([(hava + ic) / 2], scalars="gri", method="flying_edges")
+            if ag.n_points == 0:
                 continue
-            v = (v + [s.start for s in dilim]) * aralik + kayma
-            ag = pv.PolyData(v[:, ::-1].astype(np.float32),
-                             np.c_[np.full(len(f), 3), f[:, ::-1]].ravel())
-            parcalar.append(dict(tur=tur, ag=ag, gri=float(ic), boy=np.ptp(v, axis=0)[::-1],
+            ag.clear_data()
+            v = np.asarray(ag.points)
+            parcalar.append(dict(tur=tur, ag=ag, gri=float(ic), boy=np.ptp(v, axis=0),
                                  hacim=abs(ag.volume),
                                  maske=etiket[dilim] == i, bas=[q.start for q in dilim]))
     parcalar.sort(key=lambda p: -p["hacim"])
