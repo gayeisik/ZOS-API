@@ -534,7 +534,7 @@ end
 
 function [x, tamam] = kenar(p, i, yon, g, zemin, eks)
 % i'den yon'e doğru, mercek ile dış malzeme grisinin ortasını geçtiği nokta
-idx = i + yon * (0:6);
+idx = i + yon * (0:39);                     % bulanık kenar geniş olabilir
 idx = idx(idx >= 1 & idx <= numel(p));
 d = p(idx) - g;
 % Dış malzeme = karşılaşılan İLK malzeme (dar hava aralığının arkasındaki
@@ -545,6 +545,7 @@ fark = d * sign(d(ilk));
 e = ilk; dar = false;
 for n = ilk+1:numel(fark)
     if fark(n) > fark(e), e = n; elseif fark(n) < fark(e) - 0.05 * abs(g), dar = true; break; end
+    if n - ilk >= 4 && fark(n) - fark(n-4) < 0.04 * fark(e), break; end   % dış malzemenin düzlüğü
 end
 yarim = fark(e) / 2;
 % Dar hava aralığı bulanıklık yüzünden tam karanlık görünmez; hava grisi esas alınır

@@ -41,7 +41,13 @@ KULLANIM (kesit penceresi)
               merceklerde her eleman için ayrı tıklayın.
   Mercek ref: ölçek, hesaplanmış bir mercekten de alınabilir: "1:D=20", "1:CT=5",
               "2:R1=22" yazıp Enter (en hassas yöntem).
-  3D        : tüm parçaları açar.  STL/CSV: sonuçları kaydeder.
+  3D        : tüm parçaları açar.
+  STEP / STL: katı modelleri kaydeder (önce referans ölçü; tercihen mercekler de).
+      OBJEKTIF.step  : mercekler (küresel yüzeyli) ve optik eksen etrafında dönen mekanik
+                       (silindir, düzlem, koni). Temiz, ölçü alınabilir CAD modeli.
+      TUM_CIHAZ.step : mercekler + bütün mekanik. Dönel olmayan parçalar küçük düz
+                       üçgen yüzlerden oluşan katıdır; şekli gösterir, temiz CAD değildir.
+      Optik eksen z'dir, z = 0 birinci merceğin ön tepe noktasıdır.
 KULLANIM (3D pencere)
   Sol tuş döndürür, tekerlek yakınlaştırır. Yüzeye SAĞ TIK nokta seçer; her iki
   noktada bir ölçü çıkar. 'k': son ölçüyü referans yapar (Bilinen boy ile).
@@ -49,8 +55,8 @@ KULLANIM (3D pencere)
   kesiti kaydırır. Kesim yüzünde de nokta seçilebilir. 'q': kapatır.
 
 SINIRLAR
-  - 3D parçalar ÜÇGEN AĞDIR (STL). CAD programında açılır ama ölçüsü düzenlenebilir
-    parametrik CAD (STEP) modeli değildir.
+  - Dönel modele vida deliği, yarık, diş gibi ayrıntılar girmez. STEP'te unsur
+    ağacı/eskiz yoktur; ölçüler Profil_olculeri_mm.csv dosyasındadır.
   - Aynı yoğunlukta ve birbirine değen parçalar tek parça görünür (ör. alüminyum
     yuva + ara halka, bazen alüminyum + cam). Ölçü almak yine mümkündür.
   - Tek ölçek kullanılır; kesit aralığı piksel boyundan farklıysa oranı --voksel
@@ -68,9 +74,12 @@ from scipy import ndimage as ndi
 
 KESIT_SAYISI = 8         # mercek ölçümünde eksenden geçen kesit sayısı
 YUMUSATMA = 1.0          # piksel
+KENAR_ARAMA = 40         # bulanık kenarın en büyük genişliği (piksel)
 GRI_TOLERANS = 0.18      # mercek içinde izin verilen bağıl gri sapması
 FIT_ORANI = 0.93         # yüzeyin fit edilen kısmı (pah dışarıda kalır)
-AG_BOYUTU = 256          # 3D ağ için hacmin en büyük kenarı (voksel)
+AG_BOYUTU = 400          # 3D ağ için hacmin en büyük kenarı (voksel); --ayrinti
+EN_COK_PARCA = 80        # en büyük kaç parça alınsın
+EN_COK_UCGEN = 12000     # ağdan üretilen katı modeldeki toplam yüz sayısı
 EN_KUCUK_PARCA = 300     # bundan küçük parçalar (voksel, küçültülmüş hacimde) atılır
 RENKLER = ["#3378d9", "#ed8c24", "#33a673", "#bf59a6", "#8c73cc", "#ccA626"]
 
@@ -326,11 +335,11 @@ def esik_bul(W):
     return [float(orta[i[en] - 1]), float(orta[j[en] - 1])]
 
 
-def parcalara_ayir(V, oran, esikler=None, en_buyuk=AG_BOYUTU):
+def parcalara_ayir(V, oran, esikler=None, en_buyuk=None):
     """Bağlı her parçanın üçgen ağını çıkarır. Koordinatlar piksel (x, y, z)."""
     import pyvista as pv
     boy = np.array(V.shape) * oran[::-1]
-    a = max(1.0, boy.max() / en_buyuk)
+    a = max(1.0, boy.max() / (en_buyuk or AG_BOYUTU))
     adim = tuple(int(max(1, round(a / o))) for o in oran[::-1])
     W = _blok_ortalama(V, adim)
     aralik = np.array(adim) * oran[::-1]                        # z, y, x
@@ -358,7 +367,7 @@ def parcalara_ayir(V, oran, esikler=None, en_buyuk=AG_BOYUTU):
             continue
         sayi = np.bincount(etiket.ravel())
         kutu = ndi.find_objects(etiket)
-        for i in np.argsort(sayi[1:])[::-1] + 1:
+        for i in np.argsort(sayi[1:])[::-1][:EN_COK_PARCA] + 1:
             if sayi[i] < EN_KUCUK_PARCA:
                 break
             dilim = tuple(slice(max(0, s.start - 3), s.stop + 3) for s in kutu[i - 1])
@@ -378,7 +387,8 @@ def parcalara_ayir(V, oran, esikler=None, en_buyuk=AG_BOYUTU):
             v = np.asarray(ag.points)
             parcalar.append(dict(tur=tur, ag=ag, gri=float(ic), boy=np.ptp(v, axis=0),
                                  hacim=abs(ag.volume),
-                                 maske=etiket[dilim] == i, bas=[q.start for q in dilim]))
+                                 maske=etiket[dilim] == i, bas=[q.start for q in dilim],
+                                 bolge=bolge, hava=hava))
     parcalar.sort(key=lambda p: -p["hacim"])
     for i, p in enumerate(parcalar, 1):
         p["no"] = i
@@ -471,7 +481,7 @@ def _aralik(satir, g, tol, onceki):
 
 def _kenar(p, i, yon, g, zemin, eks):
     """i'den dışa doğru, mercek ile karşılaşılan İLK malzemenin gri ortasını geçen nokta."""
-    idx = i + yon * np.arange(7)
+    idx = i + yon * np.arange(KENAR_ARAMA)
     idx = idx[(idx >= 0) & (idx < len(p))]
     d = p[idx] - g
     ilk = np.where(np.abs(d) > 0.15 * abs(g))[0]
@@ -484,6 +494,8 @@ def _kenar(p, i, yon, g, zemin, eks):
         elif fark[n] < fark[e] - 0.05 * abs(g):
             dar = True
             break
+        if n - ilk >= 4 and fark[n] - fark[n - 4] < 0.04 * fark[e]:
+            break                                                # dış malzemenin düzlüğüne ulaşıldı
     yarim = fark[e] / 2
     # Dar hava aralığı bulanıklıktan tam karanlık görünmez; hava grisi esas alınır
     tamam = fark[e] > 0.1 * abs(g)
@@ -727,6 +739,486 @@ def mercek_agi(m, eksen, dilim=120, n=40):
     return pv.PolyData(np.array(nokta), np.c_[np.full(len(yuz), 3), yuz].ravel())
 
 
+# ==================== KATI MODEL (STEP) ====================
+def _eylemsizlik_ekseni(p, izgara):
+    """Dönel bir parçanın kendi ekseni (ağırlık merkezi ve farklı olan ana eksen)."""
+    k = (np.argwhere(p["maske"]) + p["bas"])[:, ::-1] * izgara.spacing + izgara.origin
+    m = k.mean(axis=0)
+    w, v = np.linalg.eigh(np.cov((k - m).T))
+    d = v[:, 0] if w[1] - w[0] > w[2] - w[1] else v[:, 2]
+    return m, d * np.sign(d[np.argmax(np.abs(d))])
+
+
+def _silindirik(V, p, izgara, oran, o, d, aci=72):
+    """Parçanın gri değerleri [açı, z, r] ve r, z eksenleri, adım."""
+    n = np.asarray(p["ag"].points) - o
+    zz = n @ d
+    rm = np.linalg.norm(n - zz[:, None] * d, axis=1).max() + 5
+    ad = max(1.0, rm / 700, np.ptp(zz) / 900)
+    r, z = np.arange(0, rm + ad, ad), np.arange(zz.min() - 4 * ad, zz.max() + 5 * ad, ad)
+    u, v = _dikler(d, False)
+    A = np.empty((aci, len(z), len(r)), np.float32)
+    for i, f in enumerate(np.arange(aci) * 2 * np.pi / aci):
+        P = o + z[:, None, None] * d + r[None, :, None] * (np.cos(f) * u + np.sin(f) * v)
+        i3 = np.round((P - izgara.origin) / izgara.spacing).astype(int)[..., ::-1] - p["bas"]
+        ic = np.all((i3 >= 0) & (i3 < p["bolge"].shape), axis=-1)
+        ic[ic] = p["bolge"][tuple(i3[ic].T)]
+        A[i] = np.where(ic, ornekle(V, oran, P), p["hava"])
+    return A, r, z, ad
+
+
+def _alan(q):
+    return 0.5 * np.sum(q[:-1, 0] * q[1:, 1] - q[1:, 0] * q[:-1, 1])
+
+
+def _konturlar(O, r, z, ad, esik, hava):
+    """Kapalı dış konturlar (saat yönünün tersi) ve iç boşlukların konturları."""
+    from contourpy import contour_generator
+    O = np.pad(ndi.gaussian_filter(O, 0.5, mode="nearest"), ((1, 1), (1, 1)), constant_values=hava)
+    X, Y = np.r_[-ad, r, r[-1] + ad], np.r_[z[0] - ad, z, z[-1] + ad]
+    dis, ic = [], []
+    for q in contour_generator(X, Y, O).lines(esik):
+        if len(q) < 4 or not np.allclose(q[0], q[-1]):
+            continue
+        # malzeme konturun içinde mi? en içteki hücreye değil kenarın iç tarafına bakılır
+        yon = np.sign(_alan(q))
+        k = int(np.argmax(np.hypot(*np.diff(q, axis=0).T)))
+        t = (q[k + 1] - q[k]) / max(1e-9, np.hypot(*(q[k + 1] - q[k])))
+        i = (q[k] + q[k + 1]) / 2 + 0.5 * ad * yon * np.array([-t[1], t[0]])
+        g = ndi.map_coordinates(O, [[(i[1] - Y[0]) / ad], [(i[0] - X[0]) / ad]], order=1)[0]
+        q = (q[:-1] if yon > 0 else q[-2::-1]).copy()
+        q[q[:, 0] < 0.6 * ad, 0] = 0
+        (dis if g > esik else ic).append(q)
+    return dis, ic
+
+
+def _profil_sec(q, ad):
+    hacim = _donel_hacim(q)
+    for aday in (_sadelestir(q, ad), _dp_kapali(q, 0.5 * ad)):   # sadeleştirme bozduysa ham çokgen
+        if aday is not None and len(aday) > 2 and _alan(np.vstack([aday, aday[:1]])) > 0 \
+                and not _kesisiyor(aday) and abs(_donel_hacim(aday) / hacim - 1) < 0.05:
+            return aday
+    return None
+
+
+def _donel_profil(V, oran, p, izgara, o, d):
+    """Tek dönel parçanın (r, z) profili ve dönel simetriden sapan hacim oranı."""
+    A, r, z, ad = _silindirik(V, p, izgara, oran, o, d)
+    esik = (p["hava"] + p["gri"]) / 2
+    O = np.median(A, axis=0)                                     # delik/yarık gibi yerel ayrıntılar elenir
+    dolu = O > esik
+    if not dolu.any():
+        return None, 1.0
+    sapma = float((((A > esik) != dolu).mean(axis=0) * r).sum() / (dolu * r).sum())
+    dis, _ = _konturlar(O, r, z, ad, esik, p["hava"])
+    if not dis:
+        return None, 1.0
+    q = max(dis, key=_donel_hacim)
+    # Profil parçanın tamamını temsil etmiyorsa (birkaç ayrı kesit, iç boşluk) dönel sayma
+    if abs(_donel_hacim(q) / (2 * np.pi * (dolu * r).sum() * ad * ad) - 1) > 0.05:
+        return None, sapma
+    return _profil_sec(q, ad), sapma
+
+
+def _donel_govdeler(V, oran, p, izgara, o, d, M, z0):
+    """Dönel olmayan (motor, kart vb. ile bitişik) parçanın optik eksen etrafında
+    en az %70 oranında çepeçevre dönen kısımları: mercek yuvaları, tüpler, halkalar."""
+    A, r, z, ad = _silindirik(V, p, izgara, oran, o, d)
+    esik = (p["hava"] + p["gri"]) / 2
+    O = np.percentile(A, 30, axis=0)
+    del A
+    for m in M:                                                  # bitişik cam mekanik sayılmasın
+        ic = r <= m["h"] + ad
+        rr = np.minimum(r, m["h"])
+        a, b = (m["z"][t] - z0 + kure_z([0, 0, m["c"][t]], rr) for t in (0, 1))
+        O[(z[:, None] > a - 1.5 * ad) & (z[:, None] < b + 1.5 * ad) & ic] = p["hava"]
+    dis, ic = _konturlar(O, r, z, ad, esik, p["hava"])
+    sonuc = []
+    for q in sorted(dis, key=_donel_hacim, reverse=True)[:40]:
+        if abs(_alan(np.vstack([q, q[:1]]))) < 25 * ad**2 or np.ptp(q, axis=0).min() < 2 * ad:
+            continue
+        s = _profil_sec(q, ad)
+        if s is not None:
+            from matplotlib.path import Path as Yol
+            bos = sum(_donel_hacim(h) for h in ic if Yol(q).contains_point(h[0]))
+            sonuc.append((s, bos / _donel_hacim(q)))
+    return sonuc
+
+
+def _donel_hacim(q):
+    a, b = q, np.roll(q, -1, axis=0)
+    return abs(np.pi / 3 * np.sum((b[:, 1] - a[:, 1]) * (a[:, 0]**2 + a[:, 0] * b[:, 0] + b[:, 0]**2)))
+
+
+def _kesisiyor(q):
+    a, b = q, np.roll(q, -1, axis=0)
+    c = lambda p1, p2, p3: (p2[0] - p1[0]) * (p3[1] - p1[1]) - (p2[1] - p1[1]) * (p3[0] - p1[0])
+    n = len(q)
+    return any(c(a[i], b[i], a[j]) * c(a[i], b[i], b[j]) < 0 and c(a[j], b[j], a[i]) * c(a[j], b[j], b[i]) < 0
+               for i in range(n) for j in range(i + 2, n) if (j + 1) % n != i)
+
+
+def _dp(q, tol):
+    tut, yigin = {0, len(q) - 1}, [(0, len(q) - 1)]
+    while yigin:
+        i, j = yigin.pop()
+        if j - i < 2:
+            continue
+        t = q[j] - q[i]
+        L = np.hypot(*t)
+        f = q[i + 1:j] - q[i]
+        h = np.abs(f[:, 0] * t[1] - f[:, 1] * t[0]) / L if L > 1e-9 else np.hypot(*f.T)
+        k = int(np.argmax(h))
+        if h[k] > tol:
+            tut.add(i + 1 + k)
+            yigin += [(i, i + 1 + k), (i + 1 + k, j)]
+    return sorted(tut)
+
+
+def _dp_kapali(q, tol, indis=False):
+    # Başlangıç bir köşe olsun: ağırlık merkezine en uzak nokta
+    q = np.roll(q, -int(np.argmax(np.hypot(*(q - q.mean(axis=0)).T))), axis=0)
+    q = np.vstack([q, q[:1]])
+    k = _dp(q, tol)
+    return (q, k) if indis else q[k[:-1]]
+
+
+def _sadelestir(q, ad):
+    """Profili silindir (dikey), düzlem (yatay) ve koni doğrularına oturtur, köşeleri keskinleştirir."""
+    q, k = _dp_kapali(q, 0.7 * ad, True)
+    D = []                                                       # nokta, yön, uçlar
+    for i, j in zip(k[:-1], k[1:]):
+        a, b = q[i], q[j]
+        L = np.hypot(*(b - a))
+        if L < 3 * ad:
+            continue                                             # bulanıklığın yuvarladığı köşe
+        n = q[i:j + 1]
+        t = (n - a) @ (b - a) / L
+        n = n[(t > 1.5 * ad) & (t < L - 1.5 * ad)]
+        if len(n) < 2:
+            n = q[[i, j]]
+        m, y = n.mean(axis=0), (b - a) / L
+        if len(n) > 2:
+            y = np.linalg.svd(n - m)[2][0]
+            y = y * np.sign(y @ (b - a))
+        for e in (0, 1):                                         # tam silindir / tam düzlem
+            if abs(y[1 - e]) * L / 2 < 0.6 * ad:
+                y = np.eye(2)[e] * np.sign(y[e])
+                m = np.array([m[0], np.median(n[:, 1])]) if e == 0 else np.array([np.median(n[:, 0]), m[1]])
+                if e == 1 and m[0] < ad:
+                    m[0] = 0.0
+        if D and abs(D[-1][1] @ y) > 0.9998 and y @ D[-1][1] > 0 and \
+                abs((m - D[-1][0]) @ np.array([-y[1], y[0]])) < 0.7 * ad:
+            D[-1][3] = b                                         # aynı doğrunun devamı
+            continue
+        D.append([m, y, a, b])
+    if len(D) < 3:
+        return None
+    N = []
+    for (m1, y1, _, b), (m2, y2, a, _) in zip(D, D[1:] + D[:1]):
+        c = y1[0] * y2[1] - y1[1] * y2[0]
+        if abs(c) > 0.05:
+            t = ((m2 - m1)[0] * y2[1] - (m2 - m1)[1] * y2[0]) / c
+            x = m1 + t * y1
+            if min(np.hypot(*(x - a)), np.hypot(*(x - b))) < 6 * ad:
+                N.append(x)
+                continue
+        N += [m1 + ((b - m1) @ y1) * y1, m2 + ((a - m2) @ y2) * y2]
+    N = np.array(N)
+    N[N[:, 0] < 0.05 * ad, 0] = 0
+    return N[np.hypot(*(N - np.roll(N, 1, axis=0)).T) > 1e-6]
+
+
+class Step:
+    """Dönel katıları gerçek düzlem/silindir/koni/küre yüzeyleriyle STEP (AP214) olarak yazar."""
+
+    def __init__(self):
+        self.s, self.kati = [], []
+
+    def e(self, metin):
+        self.s.append(metin)
+        return f"#{len(self.s)}"
+
+    @staticmethod
+    def _v(v):
+        return "(" + ",".join(f"{0.0 if abs(x) < 1e-12 else x:.9E}" for x in v) + ")"
+
+    def nokta(self, p):
+        return self.e(f"CARTESIAN_POINT('',{self._v(p)})")
+
+    def yon(self, d):
+        return self.e(f"DIRECTION('',{self._v(np.asarray(d) / np.linalg.norm(d))})")
+
+    def konum(self, p, z, x):
+        return self.e(f"AXIS2_PLACEMENT_3D('',{self.nokta(p)},{self.yon(z)},{self.yon(x)})")
+
+    def donel(self, ad, profil, yay=None, o=(0, 0, 0), d=(0, 0, 1), renk=(0.6, 0.6, 0.65)):
+        """profil: (r, z) köşeleri (saat yönünün tersi). yay: {kenar no: küre merkezinin z'si}."""
+        yay, o, d = yay or {}, np.asarray(o, float), np.asarray(d, float)
+        x = np.cross([0, 1, 0], d) if abs(d[1]) < 0.9 else np.cross(d, [1, 0, 0])
+        x = x / np.linalg.norm(x)
+        q, n = [(float(a), float(b)) for a, b in profil], len(profil)
+        P = lambda i, t: o + q[i % n][1] * d + t * q[i % n][0] * x
+        kose, cem, mer = {}, {}, {}
+
+        def V(i, t):
+            i %= n
+            a = (i, 0 if q[i][0] == 0 else t)
+            if a not in kose:
+                kose[a] = self.e(f"VERTEX_POINT('',{self.nokta(P(i, t))})")
+            return kose[a]
+
+        def cember(i):                                           # iki yarım çember: 0-180, 180-360
+            i %= n
+            if i not in cem:
+                c = self.e(f"CIRCLE('',{self.konum(o + q[i][1] * d, d, x)},{q[i][0]:.9E})")
+                cem[i] = [self.e(f"EDGE_CURVE('',{V(i, a)},{V(i, -a)},{c},.T.)") for a in (1, -1)]
+            return cem[i]
+
+        def meridyen(i, t):
+            if (i, t) not in mer:
+                a, b = P(i, t), P(i + 1, t)
+                if i in yay:
+                    m = o + yay[i] * d
+                    c = self.e(f"CIRCLE('',{self.konum(m, np.cross(a - m, b - m), a - m)},"
+                               f"{np.linalg.norm(a - m):.9E})")
+                else:
+                    L = self.e(f"VECTOR('',{self.yon(b - a)},1.)")
+                    c = self.e(f"LINE('',{self.nokta(a)},{L})")
+                mer[i, t] = self.e(f"EDGE_CURVE('',{V(i, t)},{V(i + 1, t)},{c},.T.)")
+            return mer[i, t]
+
+        def dongu(kenarlar):
+            k = [self.e(f"ORIENTED_EDGE('',*,*,{a},.{'T' if y else 'F'}.)") for a, y in kenarlar]
+            return self.e(f"EDGE_LOOP('',({','.join(k)}))")
+
+        yuz = []
+        for i in range(n):
+            (r1, z1), (r2, z2) = q[i], q[(i + 1) % n]
+            if r1 == 0 and r2 == 0:
+                continue                                         # eksenin kendisi
+            if i not in yay and abs(z2 - z1) < 1e-9:             # düzlem halka / disk
+                ust = r2 < r1
+                sinir = []
+                for j, r in ((i, r1), (i + 1, r2)):
+                    if r > 0:
+                        a, b = cember(j)
+                        ileri = ust == (r == max(r1, r2))
+                        L = dongu([(a, True), (b, True)] if ileri else [(b, False), (a, False)])
+                        sinir.append(self.e(f"FACE_{'OUTER_' if r == max(r1, r2) else ''}BOUND('',{L},.T.)"))
+                s = self.e(f"PLANE('',{self.konum(o + z1 * d, d if ust else -d, x)})")
+                yuz.append(self.e(f"ADVANCED_FACE('',({','.join(sinir)}),{s},.T.)"))
+                continue
+            if i in yay:
+                R = np.hypot(max(r1, r2), (z1 if r1 > r2 else z2) - yay[i])
+                s = self.e(f"SPHERICAL_SURFACE('',{self.konum(o + yay[i] * d, d, x)},{R:.9E})")
+                rm, zm = (r1 + r2) / 2, (z1 + z2) / 2            # dış normal merkezden dışarı mı?
+                ayni = (z2 - z1) * rm - (r2 - r1) * (zm - yay[i]) > 0
+            elif abs(r2 - r1) < 1e-9:
+                s = self.e(f"CYLINDRICAL_SURFACE('',{self.konum(o + z1 * d, d, x)},{r1:.9E})")
+                ayni = z2 > z1
+            else:
+                yn = np.sign((r2 - r1) * (z2 - z1))
+                s = self.e(f"CONICAL_SURFACE('',{self.konum(o + z1 * d, yn * d, x)},{r1:.9E},"
+                           f"{np.arctan(abs((r2 - r1) / (z2 - z1))):.12E})")
+                ayni = z2 > z1
+            for h, (t1, t2) in enumerate(((1, -1), (-1, 1))):
+                k = [(cember(i)[h], True)] if r1 > 0 else []
+                k.append((meridyen(i, t2), True))
+                if r2 > 0:
+                    k.append((cember(i + 1)[h], False))
+                k.append((meridyen(i, t1), False))
+                b = self.e(f"FACE_OUTER_BOUND('',{dongu(k)},.T.)")
+                yuz.append(self.e(f"ADVANCED_FACE('',({b}),{s},.{'T' if ayni else 'F'}.)"))
+        kb = self.e(f"CLOSED_SHELL('',({','.join(yuz)}))")
+        k = self.e(f"MANIFOLD_SOLID_BREP('{ad}',{kb})")
+        self._renk(k, renk)
+
+    def agdan(self, ad, kabuklar, renk):
+        """Üçgen ağdan düz yüzlü katı. kabuklar: [(nokta, üçgen)], ilki dış yüzey, diğerleri iç boşluk."""
+        ks = []
+        for P, F in kabuklar:
+            pt = [self.nokta(p) for p in P]
+            vt = [self.e(f"VERTEX_POINT('',{p})") for p in pt]
+            kenar, yuz = {}, []
+
+            def ke(a, b):
+                i, j = min(a, b), max(a, b)
+                if (i, j) not in kenar:
+                    L = self.e(f"VECTOR('',{self.yon(P[j] - P[i])},1.)")
+                    c = self.e(f"LINE('',{pt[i]},{L})")
+                    kenar[i, j] = self.e(f"EDGE_CURVE('',{vt[i]},{vt[j]},{c},.T.)")
+                return self.e(f"ORIENTED_EDGE('',*,*,{kenar[i, j]},.{'T' if a == i else 'F'}.)")
+            for a, b, c in F:
+                n = np.cross(P[b] - P[a], P[c] - P[a])
+                L = self.e(f"EDGE_LOOP('',({ke(a, b)},{ke(b, c)},{ke(c, a)}))")
+                L = self.e(f"FACE_OUTER_BOUND('',{L},.T.)")
+                pl = self.e(f"PLANE('',{self.e(f"AXIS2_PLACEMENT_3D('',{pt[a]},{self.yon(n)},{self.yon(P[b] - P[a])})")})")
+                yuz.append(self.e(f"ADVANCED_FACE('',({L}),{pl},.T.)"))
+            ks.append(self.e(f"CLOSED_SHELL('',({','.join(yuz)}))"))
+        if len(ks) == 1:
+            k = self.e(f"MANIFOLD_SOLID_BREP('{ad}',{ks[0]})")
+        else:
+            ic = ",".join(self.e(f"ORIENTED_CLOSED_SHELL('',*,{q},.T.)") for q in ks[1:])
+            k = self.e(f"BREP_WITH_VOIDS('{ad}',{ks[0]},({ic}))")
+        self._renk(k, renk)
+
+    def _renk(self, k, renk):
+        c = self.e(f"COLOUR_RGB('',{renk[0]:.4f},{renk[1]:.4f},{renk[2]:.4f})")
+        f = self.e(f"FILL_AREA_STYLE('',({self.e(f"FILL_AREA_STYLE_COLOUR('',{c})")}))")
+        f = self.e(f"SURFACE_STYLE_FILL_AREA({f})")
+        f = self.e(f"SURFACE_STYLE_USAGE(.BOTH.,{self.e(f"SURFACE_SIDE_STYLE('',({f}))")})")
+        self.kati.append((k, self.e(f"STYLED_ITEM('',({self.e(f'PRESENTATION_STYLE_ASSIGNMENT(({f}))')}),{k})")))
+
+    def yaz(self, dosya, ad="OBJEKTIF"):
+        from datetime import datetime
+        e = self.e
+        mm = e("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))")
+        rad = e("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))")
+        sr = e("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())")
+        b = e(f"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5),{mm},'distance_accuracy_value','')")
+        bag = e(f"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({b}))"
+                f"GLOBAL_UNIT_ASSIGNED_CONTEXT(({mm},{rad},{sr}))REPRESENTATION_CONTEXT('',''))")
+        ac = e("APPLICATION_CONTEXT('automotive design')")
+        e(f"APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,{ac})")
+        pc = e(f"PRODUCT_CONTEXT('',{ac},'mechanical')")
+        pr = e(f"PRODUCT('{ad}','{ad}','',({pc}))")
+        e(f"PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,({pr}))")
+        pf = e(f"PRODUCT_DEFINITION_FORMATION('','',{pr})")
+        pd = e(f"PRODUCT_DEFINITION('design','',{pf},{e(f"PRODUCT_DEFINITION_CONTEXT('part definition',{ac},'design')")})")
+        ps = e(f"PRODUCT_DEFINITION_SHAPE('','',{pd})")
+        k0 = self.konum((0, 0, 0), (0, 0, 1), (1, 0, 0))
+        rep = e(f"ADVANCED_BREP_SHAPE_REPRESENTATION('{ad}',({','.join([k0] + [k for k, _ in self.kati])}),{bag})")
+        e(f"SHAPE_DEFINITION_REPRESENTATION({ps},{rep})")
+        e("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',"
+          f"({','.join(c for _, c in self.kati)}),{bag})")
+        with open(dosya, "w", encoding="ascii") as f:
+            f.write("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CT lens modeli'),'2;1');\n"
+                    f"FILE_NAME('{ad}.step','{datetime.now():%Y-%m-%dT%H:%M:%S}',(''),(''),'','ct_lens_modeli','');\n"
+                    "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n")
+            f.writelines(f"#{i}={m};\n" for i, m in enumerate(self.s, 1))
+            f.write("ENDSEC;\nEND-ISO-10303-21;\n")
+
+
+def _rgb(h):
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def _ag_katilari(p, don, o, s, hedef):
+    """Ağı sadeleştirip kapalı kabuklara ayırır. Sadeleştirme ağı bozarsa sıradaki yöntem denenir."""
+    ham, en = p["ag"], []
+    for kat, yontem in ((1, "quad"), (1, "pro"), (2, "quad"), (2, "pro"), (4, "quad")):
+        oran = 1 - kat * hedef / ham.n_cells
+        if oran <= 0:
+            ag = ham
+        elif yontem == "quad":
+            ag = ham.decimate(oran)
+        else:
+            ag = ham.decimate_pro(oran, preserve_topology=True, feature_angle=20)
+        K, hacim = _kabuklar(ag, don, o, s)
+        if K and abs(hacim / (p["hacim"] * s**3) - 1) < 0.05:
+            return K
+        if K and not en:
+            en = K
+    return en
+
+
+def _kabuklar(ag, don, o, s):
+    """[(dış kabuk, iç boşluklar...), ...] (model koordinatı, mm) ve toplam hacim."""
+    ag = ag.triangulate()
+    b = ag.connectivity(extraction_mode="all")
+    P, F, no = np.asarray(b.points, float), b.faces.reshape(-1, 4)[:, 1:], np.asarray(b.cell_data["RegionId"])
+    P = (P - o) @ don.T * s
+    dis, ic = [], []
+    for i in range(no.max() + 1):
+        f = F[no == i]
+        kn = np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+        if len(f) < 4 or np.any(np.unique(kn, axis=0, return_counts=True)[1] != 2):
+            continue                                             # kapalı değil
+        u, t = np.unique(f, return_inverse=True)
+        q, t = P[u], t.reshape(-1, 3)
+        alan = np.linalg.norm(np.cross(q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]]), axis=1)
+        v = np.einsum("ij,ij->", q[t[:, 0]], np.cross(q[t[:, 1]], q[t[:, 2]])) / 6
+        if alan.min() <= 0:
+            continue
+        (dis if v > 0 else ic).append((abs(v), q, t))
+    if not dis:
+        return [], 0.0
+    dis.sort(key=lambda q: -q[0])
+    en = dis[0][0]
+    K = [[(q, t)] for v, q, t in dis if v > 1e-3 * en]
+    # Bir etiketli parçada tek büyük dış kabuk olur; boşluklar ona aittir
+    K[0] += [(q, t) for v, q, t in ic if v > 1e-3 * en]
+    return K, sum(q[0] for q in dis) - sum(q[0] for q in ic)
+
+
+def kati_modeller(pr, en_cok_sapma=0.10):
+    """Mercekleri ve dönel mekanik parçaları katı tanımına çevirir (mm; z = optik eksen).
+    Döndürür: dönel katılar, ağdan üretilecek parçalar, dönüşüm ve parça raporu."""
+    s = pr.olcek
+    parcalar, izgara, _ = pr.parcalar()
+    if pr.M:
+        o, d = pr.eksen["p"] + pr.M[0]["z"][0] * pr.eksen["d"], pr.eksen["d"]
+    elif parcalar:
+        o, d = _eylemsizlik_ekseni(parcalar[0], izgara)
+    else:
+        return [], [], None, []
+    u, v = _dikler(d, pr.V.shape[0] == 1)
+    if pr.V.shape[0] == 1:
+        v = np.array([0.0, 0.0, 1.0])
+    don = np.array([u, v, d])                                    # hacim -> model koordinatı
+    K, rapor, agdan = [], [], []
+    M = [dict(c=np.array(m["c"], float), z=np.array(m["z"], float), h=m["D"] / 2) for m in pr.M or []]
+    for i, m in enumerate(pr.M or []):
+        M[i]["c"][np.abs(m["c"]) < 2 * m["cs"]] = 0              # düzlemden ayırt edilemiyor
+        if i and abs(M[i]["z"][0] - M[i - 1]["z"][1]) < 1.5 and abs(
+                (M[i]["c"][0] - M[i - 1]["c"][1]) * min(M[i]["h"], M[i - 1]["h"])**2 / 2) < 2:
+            for a in "cz":                                       # yapıştırılmış: ortak yüzey tek olsun
+                M[i][a][0] = M[i - 1][a][1] = (M[i][a][0] + M[i - 1][a][1]) / 2
+    z0 = pr.M[0]["z"][0] if pr.M else 0
+    for i, m in enumerate(M):
+        ad, h = f"MERCEK_{i + 1}", m["h"]
+        ze = [m["z"][t] - z0 + kure_z([0, 0, m["c"][t]], np.array([h]))[0] for t in (0, 1)]
+        if ze[1] - ze[0] < 0.05:
+            rapor.append(dict(Parca=ad, Durum="STEP yok: kenar kalınlığı sıfır/negatif, çapı kontrol edin"))
+            continue
+        profil = np.array([[0, m["z"][0] - z0], [h, ze[0]], [h, ze[1]], [0, m["z"][1] - z0]])
+        yay = {k: (m["z"][t] - z0 + 1 / m["c"][t]) * s for k, t in ((0, 0), (2, 1)) if m["c"][t]}
+        for k, t in ((0, 0), (2, 1)):
+            if not m["c"][t]:
+                profil[k:k + 2, 1] = m["z"][t] - z0
+        K.append(dict(ad=ad, profil=profil * s, yay=yay, o=np.zeros(3), d=np.array([0, 0, 1.0]),
+                      renk=_rgb(RENKLER[i % len(RENKLER)])))
+        rapor.append(dict(Parca=ad, Durum="STEP"))
+    for p in parcalar:
+        if _mercek_mi(p, pr, izgara):
+            continue
+        ad = f"PARCA_{p['no']:02d}_{p['tur']}"
+        q, sapma = _donel_profil(pr.V, pr.oran, p, izgara, o, d)
+        po, pd = o, d
+        if q is None or sapma > 0.03:                            # kendi ekseni daha mı uygun (vida, pim)?
+            o2, d2 = _eylemsizlik_ekseni(p, izgara)
+            q2, s2 = _donel_profil(pr.V, pr.oran, p, izgara, o2, d2)
+            if q2 is not None and (q is None or s2 < 0.7 * sapma):
+                q, sapma, po, pd = q2, s2, o2, d2
+        if q is None or sapma > en_cok_sapma:
+            agdan.append(p)
+            G = _donel_govdeler(pr.V, pr.oran, p, izgara, o, d, M, z0) if pr.M else []
+            for i, (g, bos) in enumerate(G, 1):
+                K.append(dict(ad=f"GOVDE_{p['no']:02d}_{i}", profil=g * s, yay={}, o=np.zeros(3),
+                              d=np.array([0, 0, 1.0]), renk=(0.62, 0.64, 0.68)))
+                if bos > 0.02:
+                    rapor.append(dict(Parca=f"GOVDE_{p['no']:02d}_{i}",
+                                      Durum=f"dönel; UYARI: %{100 * bos:.0f} oranında iç boşluk dolu gösterildi"))
+            rapor.append(dict(Parca=ad, Durum="dönel değil: ağdan katı" + (
+                f" + optik eksen etrafında {len(G)} dönel gövde (GOVDE_{p['no']:02d}_*)" if G else "")))
+            continue
+        K.append(dict(ad=ad, profil=q * s, yay={}, o=don @ (po - o) * s, d=don @ pd,
+                      renk=(0.62, 0.64, 0.68) if p["tur"] == "metal" else (0.8, 0.75, 0.6)))
+        rapor.append(dict(Parca=ad, Durum=f"STEP (dönel; modele girmeyen ayrıntı %{100 * sapma:.1f})"))
+    return K, agdan, (don, o), rapor
+
+
 # ==================== PROJE: ölçek, ölçüler, kayıt ====================
 class Proje:
     def __init__(self, V, vox=None, cikti=".", esikler=None):
@@ -845,8 +1337,47 @@ class Proje:
         yaz("Parcalar", [dict(No=p["no"], Tur=p["tur"], Boy_x=p["boy"][0] * s, Boy_y=p["boy"][1] * s,
                               Boy_z=p["boy"][2] * s, Hacim=p["hacim"] * s**3, Gri=p["gri"])
                          for p in parcalar])
+        self.step_kaydet(k)
         print(f"Kaydedildi: {k}")
         return k
+
+    def step_kaydet(self, k):
+        """Hepsi bir arada ve parça parça STEP dosyaları (CAD programları için katı model)."""
+        if not self.olcek:
+            print("STEP yazılmadı: önce referans ölçüyle ölçeği belirleyin.")
+            return None
+        K, agdan, donusum, rapor = kati_modeller(self)
+        s = self.olcek
+        hepsi, tum = Step(), Step()
+        for q in K:
+            tek = Step()
+            for f in (hepsi, tek):
+                f.donel(**q)
+            if not q["ad"].startswith("GOVDE"):                  # gövdeler zaten ağdan katının içinde
+                tum.donel(**q)
+            tek.yaz(k / f"{q['ad']}.step", q["ad"])
+        toplam = sum(p["ag"].n_cells for p in agdan) or 1
+        for p in agdan:
+            ad = f"PARCA_{p['no']:02d}_{p['tur']}"
+            B = _ag_katilari(p, *donusum, s, max(200, int(EN_COK_UCGEN * p["ag"].n_cells / toplam)))
+            for i, kabuk in enumerate(B, 1):
+                tum.agdan(ad + (f"_{i}" if len(B) > 1 else ""), kabuk, (0.55, 0.58, 0.62))
+            if not B:
+                rapor.append(dict(Parca=ad, Durum="UYARI: ağ kapalı değil, STEP'e konamadı (STL dosyası var)"))
+        print("\nKATI MODEL (STEP)")
+        for r in rapor:
+            print(f"  {r['Parca']:<18} {r['Durum']}")
+        if not tum.kati:
+            return None
+        if hepsi.kati:
+            hepsi.yaz(k / "OBJEKTIF.step")
+        tum.yaz(k / "TUM_CIHAZ.step", "TUM_CIHAZ")
+        with open(k / "Profil_olculeri_mm.csv", "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["Parca", "Kose", "Cap_mm", "z_mm"])
+            for q in K:
+                w.writerows([q["ad"], i, round(2 * a, 4), round(b, 4)] for i, (a, b) in enumerate(q["profil"], 1))
+        return k / "TUM_CIHAZ.step"
 
 
 # ==================== 3D PENCERE ====================
@@ -1022,7 +1553,7 @@ class Pencere:
                            (0.50, "Mercekler", lambda e: self.kip_sec("mercek")),
                            (0.44, "Hesapla", self.hesapla),
                            (0.27, "3D", self.uc_boyut),
-                           (0.21, "STL / CSV kaydet", self.kaydet),
+                           (0.21, "STEP / STL kaydet", self.kaydet),
                            (0.12, "Son tıklamayı sil", self.geri)):
             dugme = Button(A(y), ad)
             dugme.on_clicked(is_)
@@ -1239,6 +1770,7 @@ def main():
                    help="voksel boyu bilinmiyor ama oranı biliniyorsa (ör. 1 1 2)")
     a.add_argument("--kucult", type=int, default=1, help="büyük veri için küçültme katsayısı (2, 3...)")
     a.add_argument("--esikler", nargs="+", type=float, help="gri eşikleri: hava|cam ve cam|metal")
+    a.add_argument("--ayrinti", type=int, default=AG_BOYUTU, help="3D ağ çözünürlüğü (256 hızlı, 400, 600 ince)")
     a.add_argument("--raw-boyut", nargs=3, type=int, metavar=("NX", "NY", "NZ"))
     a.add_argument("--raw-tip", default="uint16")
     a.add_argument("--ana", type=int, help="hacmin kurulacağı video (1, 2, 3)")
@@ -1246,6 +1778,7 @@ def main():
                    help="ana videoda kullanılacak bölge (--ana ile birlikte)")
     a.add_argument("--cikti", help="çıktı klasörü (varsayılan: verinin yanı)")
     a = a.parse_args()
+    globals()["AG_BOYUTU"] = a.ayrinti
     yollar = a.yol or yol_sor()
     if not yollar:
         return
