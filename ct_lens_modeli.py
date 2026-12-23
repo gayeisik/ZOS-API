@@ -12,15 +12,25 @@ NE YAPAR
      aralıkları hesaplanır; temiz (idealleştirilmiş) 3D mercek modeli üretilir.
 
 KURULUM
-  pip install numpy scipy scikit-image matplotlib pyvista tifffile imageio pydicom
+  pip install numpy scipy scikit-image matplotlib pyvista tifffile imageio pydicom av
 
 ÇALIŞTIRMA
   python ct_lens_modeli.py                 dosya/klasör seçme penceresi açılır
   python ct_lens_modeli.py demo            ölçüleri bilinen sentetik objektif
   python ct_lens_modeli.py KLASOR          tif/png/jpg/bmp/dcm kesit klasörü
   python ct_lens_modeli.py goruntu.png     tek kesit (3D yalnızca mercek modeli olur)
+  python ct_lens_modeli.py top.wmv right.wmv front.wmv
+                                           kesit kaydırma videoları (ya da videoların klasörü)
   python ct_lens_modeli.py v.raw --raw-boyut 1000 1000 800 --raw-tip uint16
   Seçenekler: --voksel, --oran, --kucult, --esikler, --cikti  (açıklama için --help)
+
+VİDEO (.wmv .avi .mp4 ...)
+  Videonun her karesi bir kesit sayılır; hacim EN ÇOK KARELİ videodan (ya da --ana
+  ile seçilenden) kurulur. Kareler arası mesafe, diğer görünüşlerdeki gerçek
+  oranlardan otomatik bulunur; tek video varsa --oran 1 1 K girilmelidir.
+  Video, kesitlerin içinden sabit hızla geçmelidir. Dönen 3D model videosu kullanılamaz.
+  Yazı/ölçek çubuğu karışırsa --kirp X Y GENISLIK YUKSEKLIK ile ana videoyu kırpın.
+  Video 8 bit ve sıkıştırılmıştır; orijinal kesitler (TIFF/DICOM/RAW) varsa onlar daha iyidir.
 
 KULLANIM (kesit penceresi)
   Referans  : "Bilinen boy" kutusuna mm değerini yazıp Enter'a basın, "Referans"a
@@ -157,6 +167,133 @@ def veri_oku(yol, raw_boyut=None, raw_tip="uint16", kucult=1):
         V = _blok_ortalama(V, (1 if V.shape[0] == 1 else a, a, a)).astype(np.float32)
         vox = [v * a for v in vox] if vox else None
     return V, vox
+
+
+# ==================== VİDEO ====================
+VIDEO = {".wmv", ".avi", ".mp4", ".mov", ".mkv", ".mpg", ".mpeg", ".m4v", ".asf"}
+
+
+def _kareler(yol):
+    import av
+    with av.open(str(yol)) as c:
+        if not c.streams.video:
+            raise SystemExit(f"Videoda görüntü akışı yok: {yol}")
+        c.streams.video[0].thread_type = "AUTO"
+        for f in c.decode(video=0):
+            yield f
+
+
+def video_oku(yol, kirp=None):
+    """Kesit kaydırma videosunu [kare, satır, sütun] (8 bit) hacme çevirir."""
+    yol = Path(yol)
+    n = top = kare = enb = onceki = None
+    renkli, durgun = 0.0, 0
+    for i, f in enumerate(_kareler(yol)):                        # 1. geçiş: parça nerede?
+        g = f.to_ndarray(format="gray")
+        x = g.astype(np.float32)
+        if i == 0:
+            top, kare, enb = np.zeros_like(x, np.float64), np.zeros_like(x, np.float64), g.copy()
+        elif np.abs(x - onceki).mean() < 0.02:
+            durgun += 1
+        if i % 50 == 0:
+            c = f.to_ndarray(format="rgb24").astype(np.int16)
+            renkli = max(renkli, float((np.ptp(c, axis=2) > 80).mean()))
+        top += x
+        kare += x**2
+        np.maximum(enb, g, out=enb)
+        onceki, n = x, i + 1
+    if not n or n < 10:
+        raise SystemExit(f"{yol.name}: yalnızca {n or 0} kare var, kesit yığını olarak kullanılamaz.")
+    H, W = enb.shape
+    if kirp:
+        x0, y0, w, h = kirp
+        y1, x1 = min(H, y0 + h), min(W, x0 + w)
+        if not (0 <= x0 < x1 and 0 <= y0 < y1):
+            raise SystemExit("--kirp görüntünün dışında kalıyor.")
+    else:                                                        # kareden kareye değişen bölge = parça
+        std = np.sqrt(np.maximum(kare / n - (top / n)**2, 0))
+        zemin = np.median(np.r_[enb[0], enb[-1], enb[:, 0], enb[:, -1]])
+        degisen = ndi.binary_opening(std > 6, iterations=2)
+        etiket, m = ndi.label(ndi.binary_closing(np.pad(degisen | (enb > zemin + 40), 4), iterations=3)[4:-4, 4:-4])
+        if m == 0 or not degisen.any():
+            raise SystemExit(f"{yol.name}: kareler arasında değişen bölge bulunamadı.")
+        sayi = np.bincount(etiket[degisen], minlength=m + 1)
+        sayi[0] = 0
+        dy, dx = ndi.find_objects(etiket)[int(np.argmax(sayi)) - 1]
+        pay = 8
+        y0, y1, x0, x1 = max(0, dy.start - pay), min(H, dy.stop + pay), max(0, dx.start - pay), min(W, dx.stop + pay)
+    V = np.empty((n, y1 - y0, x1 - x0), np.uint8)
+    for i, f in enumerate(_kareler(yol)):
+        V[i] = f.to_ndarray(format="gray")[y0:y1, x0:x1]
+    print(f"{yol.name}: {n} kare, {W}x{H}; kullanılan bölge (--kirp): {x0} {y0} {x1 - x0} {y1 - y0}")
+    if durgun > 0.05 * n:
+        print(f"  UYARI: {durgun} kare bir öncekiyle aynı. Video ortasında duraklama varsa eksen ölçüleri bozulur.")
+    if renkli > 0.002:
+        print("  UYARI: görüntüde renkli çizgi/yazı var; parçanın üstünden geçiyorsa ölçümü etkileyebilir.")
+    return V
+
+
+def _profil(V, eksen):
+    """Eksen boyunca toplam gri değerin değişimi (aynı parça her görünüşte aynı profili verir)."""
+    p = V.mean(axis=tuple(i for i in range(3) if i != eksen), dtype=np.float64)
+    return p - np.percentile(p, 2)
+
+
+def _profil_esle(p, q):
+    """q(a*i + b) ~ p(i) olacak a'yı bulur. Döndürür: (uyum 0-1, a)."""
+    from scipy.optimize import minimize_scalar
+    dq = np.gradient(ndi.gaussian_filter1d(np.pad(q, 10), 1.5))
+
+    def uyum(a, x):
+        y = np.interp(np.arange(-10, len(x) * a + 10) / a, np.arange(len(x)), x, 0, 0)
+        d = np.gradient(ndi.gaussian_filter1d(y, 1.5))
+        nd = len(d) + len(dq)
+        c = np.fft.irfft(np.fft.rfft(dq, nd) * np.conj(np.fft.rfft(d, nd)), nd)
+        return c.max() / (np.linalg.norm(d) * np.linalg.norm(dq) + 1e-12)
+    en = (-1.0, 1.0)
+    for x in (p, p[::-1]):                                       # görünüş ters yönde olabilir
+        A = np.geomspace(0.1, 10, 460) * len(q) / len(p)
+        u = [uyum(a, x) for a in A]
+        a = A[int(np.argmax(u))]
+        r = minimize_scalar(lambda t: -uyum(t, x), bounds=(a / 1.015, a * 1.015), method="bounded",
+                            options=dict(xatol=a * 1e-5))
+        en = max(en, (float(-r.fun), float(r.x)))
+    return en
+
+
+def kare_araligi(ana, digerleri):
+    """Ana videonun kare aralığı / piksel boyu oranını diğer görünüşlerden bulur."""
+    P, sonuc = [_profil(ana, i) for i in range(3)], []
+    for ad, V in digerleri:
+        Q, en = [_profil(V, 1), _profil(V, 2)], (-1, 1, 1)
+        for i in (0, 1):                                         # kaydırma ekseni satır mı sütun mu?
+            us, a = _profil_esle(P[0], Q[i])
+            ux, c = max(_profil_esle(P[1], Q[1 - i]), _profil_esle(P[2], Q[1 - i]))
+            en = max(en, (min(us, ux), a / c, i))
+        print(f"  {ad}: kare aralığı = {en[1]:.4f} piksel (uyum %{100 * en[0]:.0f})")
+        if en[0] >= 0.85:
+            sonuc.append(en[:2])
+        else:
+            print("    uyum düşük: kullanılmadı (farklı ölçü/kırpma ya da kesit kaydırma videosu değil)")
+    if not sonuc:
+        return None
+    u, k = np.array(sonuc).T
+    if len(k) > 1 and np.ptp(k) > 0.02 * k.mean():
+        print("  UYARI: iki görünüş farklı kare aralığı veriyor; bilinen iki yönde ölçü alıp kontrol edin.")
+    return float(np.average(k, weights=u))
+
+
+def videolari_oku(yollar, kirp=None, ana=None, oran_gerekli=True):
+    """Döndürür: hacim ve oran (x, y, z); oran bulunamazsa None."""
+    if ana is not None and not 1 <= ana <= len(yollar):
+        raise SystemExit(f"--ana 1 ile {len(yollar)} arasında olmalı.")
+    H = [video_oku(y, kirp if (len(yollar) == 1 or i + 1 == ana) else None) for i, y in enumerate(yollar)]
+    i = ana - 1 if ana else int(np.argmax([len(v) for v in H]))
+    print(f"Hacim '{Path(yollar[i]).name}' videosundan kuruluyor (değiştirmek için --ana 1/2/3).")
+    k = None
+    if oran_gerekli:
+        k = kare_araligi(H[i], [(Path(y).name, v) for j, (y, v) in enumerate(zip(yollar, H)) if j != i])
+    return H[i], [1.0, 1.0, k] if k else None
 
 
 def _blok_ortalama(V, adim):
@@ -1075,17 +1212,18 @@ def yol_sor():
     from tkinter import filedialog, messagebox
     kok = tk.Tk()
     kok.withdraw()
-    if messagebox.askyesno("CT verisi", "Veri bir kesit KLASÖRÜ mü?\n(Hayır: tek dosya seçilir)"):
-        yol = filedialog.askdirectory(title="Kesit klasörü")
+    if messagebox.askyesno("CT verisi", "Veri bir KLASÖR mü (kesitler)?\n"
+                           "(Hayır: dosya seçilir; top/right/front videolarını birlikte seçin)"):
+        yol = [filedialog.askdirectory(title="Kesit klasörü")]
     else:
-        yol = filedialog.askopenfilename(title="CT dosyası")
+        yol = list(filedialog.askopenfilenames(title="CT dosyası veya videolar"))
     kok.destroy()
-    return yol
+    return [y for y in yol if y]
 
 
 def main():
     a = argparse.ArgumentParser(description="Tomografiden 3D model, ölçüm ve lens tahmini")
-    a.add_argument("yol", nargs="?", help="klasör, dosya veya 'demo'")
+    a.add_argument("yol", nargs="*", help="klasör, dosya, 'demo' ya da birkaç video")
     a.add_argument("--voksel", nargs=3, type=float, metavar=("X", "Y", "Z"), help="voksel boyu (mm)")
     a.add_argument("--oran", nargs=3, type=float, metavar=("X", "Y", "Z"),
                    help="voksel boyu bilinmiyor ama oranı biliniyorsa (ör. 1 1 2)")
@@ -1093,17 +1231,41 @@ def main():
     a.add_argument("--esikler", nargs="+", type=float, help="gri eşikleri: hava|cam ve cam|metal")
     a.add_argument("--raw-boyut", nargs=3, type=int, metavar=("NX", "NY", "NZ"))
     a.add_argument("--raw-tip", default="uint16")
+    a.add_argument("--ana", type=int, help="hacmin kurulacağı video (1, 2, 3)")
+    a.add_argument("--kirp", nargs=4, type=int, metavar=("X", "Y", "GENISLIK", "YUKSEKLIK"),
+                   help="ana videoda kullanılacak bölge (--ana ile birlikte)")
     a.add_argument("--cikti", help="çıktı klasörü (varsayılan: verinin yanı)")
     a = a.parse_args()
-    yol = a.yol or yol_sor()
-    if not yol:
+    yollar = a.yol or yol_sor()
+    if not yollar:
         return
+    if len(yollar) == 1 and Path(yollar[0]).is_dir():
+        v = sorted(f for f in Path(yollar[0]).iterdir() if f.suffix.lower() in VIDEO)
+        yollar = [str(f) for f in v] or yollar
+    yol, video = yollar[0], all(Path(y).suffix.lower() in VIDEO for y in yollar)
+    if len(yollar) > 1 and not video:
+        raise SystemExit("Birden fazla dosya yalnızca video için verilebilir.")
+    if a.kirp and not a.ana and len(yollar) > 1:
+        raise SystemExit("--kirp için hangi video olduğunu --ana ile belirtin.")
+    for y in yollar:
+        if video and not Path(y).is_file():
+            raise SystemExit(f"Bulunamadı: {y}")
     if yol == "demo":
         V, G, *_ = demo_objektif()
         vox, cikti = None, "."
         print("Demo gerçek ölçüleri (mm): flanş çapı 28, yuva boyu 27")
         for i, g in enumerate(G, 1):
             print(f"  Mercek {i}: R1={g['R1']} R2={g['R2']} CT={g['CT']} D={g['D']}")
+    elif video:
+        V, oran = videolari_oku(yollar, a.kirp, a.ana, not (a.oran or a.voksel))
+        vox, cikti = None, Path(yol).parent
+        if oran:
+            a.oran = oran
+        elif not (a.oran or a.voksel):
+            print("UYARI: kare aralığı bulunamadı, piksel boyuna eşit varsayılıyor. Eksen yönündeki ölçüler "
+                  "ve R değerleri YANLIŞ olabilir; --oran 1 1 K girin.")
+        if a.kucult > 1:
+            V = _blok_ortalama(V, (a.kucult,) * 3)
     else:
         V, vox = veri_oku(yol, a.raw_boyut, a.raw_tip, a.kucult)
         cikti = Path(yol) if Path(yol).is_dir() else Path(yol).parent
