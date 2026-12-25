@@ -171,11 +171,15 @@ def adim_bul(TheSystem, onDummy, T0, mmLU, yaz):
         return out
 
     surf = TheSystem.LDE.GetSurfaceAt(onDummy)
-    sonuc = None
-    for tarama in A['taramaListesi']:
-        dz = np.linspace(-tarama, tarama, A['adimSayisi'] + 1)       # [mm]
+    N = A['adimSayisi']
+    i0 = N // 2
+
+    def tara(R):
+        """On dummy'yi -R..+R [mm] araliginda N adimda kaydirir; dz ve MTF (adim x alan x T/S)."""
+        dz = np.linspace(-R, R, N + 1)
         mtf = np.zeros((dz.size, len(alanlar), 2))
-        yaz('Tarama +/- %.3f mm, %d adim, frekans %g, %d alan...' % (tarama, A['adimSayisi'], A['frek'], len(alanlar)))
+        yaz('Tarama +/- %.4f mm (ornek araligi %.2f um), frekans %g, %d alan...'
+            % (R, 2000 * R / N, A['frek'], len(alanlar)))
         try:
             for k, d in enumerate(dz):
                 surf.Thickness = T0 + d * mmLU
@@ -184,12 +188,13 @@ def adim_bul(TheSystem, onDummy, T0, mmLU, yaz):
         finally:
             surf.Thickness = T0
             TheSystem.UpdateStatus()
+        return dz, mtf
 
-        i0 = A['adimSayisi'] // 2
-        m0 = mtf[i0]                                    # 0'daki MTF (alan x T/S)
+    def deltalar(dz, mtf):
+        """Her egri icin sinir ve 0'a en yakin sinir gecisi [mm] (yoksa NaN)."""
+        m0 = mtf[i0]
         sinir = m0 * (1 - A['mtfDusus'])
-        delta = np.full(m0.shape, np.nan)              # egri bazinda delta [mm]
-        yon = np.empty(m0.shape, dtype=object)
+        delta = np.full(m0.shape, np.nan)
         for a in range(len(alanlar)):
             for j in range(2):
                 dp = gecis(dz[i0:], mtf[i0:, a, j], sinir[a, j])             # + taraf
@@ -197,14 +202,43 @@ def adim_bul(TheSystem, onDummy, T0, mmLU, yaz):
                 adaylar = [x for x in (dp, dn) if x is not None]
                 if adaylar:
                     delta[a, j] = min(adaylar, key=abs)
-                    yon[a, j] = '+' if delta[a, j] > 0 else '-'
+        return m0, sinir, delta
+
+    # 1) Kaba tarama: hic egri sinira inmezse aralik genisletilir
+    genis = None
+    for R in A['taramaListesi']:
+        dz, mtf = tara(R)
+        m0, sinir, delta = deltalar(dz, mtf)
         if np.isfinite(delta).any():
-            sonuc = dict(dz=dz, mtf=mtf, m0=m0, sinir=sinir, delta=delta, yon=yon, tarama=tarama)
+            genis = dict(dz=dz, mtf=mtf, R=R)
             break
         yaz('  Hicbir egri sinira inmedi; tarama araligi genisletiliyor.')
-    if sonuc is None:
+    if genis is None:
         zc.hata_cik('En genis taramada (+/- %g mm) bile MTF %%%g dusmedi. taramaListesi\'ni genislet.'
                     % (A['taramaListesi'][-1], 100 * A['mtfDusus']))
+
+    # 2) Ince tarama: delta ornek araliginin 3 katindan kucukse sonuc yalnizca 0 ile ilk ornek
+    #    arasindaki dogrusal interpolasyondur; delta'nin 4 kati aralikta yeniden taranir.
+    R = genis['R']
+    for _ in range(3):
+        dMin = float(np.nanmin(np.abs(delta)))
+        if dMin >= 3 * (2 * R / N):
+            break
+        R = 4 * dMin
+        yaz('  delta (%.2f um) ornek araligina gore kucuk; ince tarama yapiliyor.' % (1000 * dMin))
+        dzI, mtfI = tara(R)
+        m0I, sinirI, deltaI = deltalar(dzI, mtfI)
+        if not np.isfinite(deltaI).any():
+            break
+        # ince taramada sinira inmeyen egriler icin kaba taramanin degeri kalir
+        delta = np.where(np.isfinite(deltaI), deltaI, delta)
+        m0, sinir = m0I, sinirI
+
+    # Egrinin en yuksek oldugu konum (kaba tarama): 0'dan uzaksa egri 0'da egimlidir ve
+    # bir yonde dogrusal duser (kucuk delta'nin olagan sebebi).
+    tepe = genis['dz'][np.argmax(genis['mtf'], axis=0)]          # alan x T/S [mm]
+    sonuc = dict(dz=genis['dz'], mtf=genis['mtf'], m0=m0, sinir=sinir, delta=delta, tepe=tepe,
+                 tarama=genis['R'])
 
     if A['kontrol']:
         try:
@@ -216,22 +250,30 @@ def adim_bul(TheSystem, onDummy, T0, mmLU, yaz):
         except Exception as hata:
             zc.uyari('FFT MTF kontrolu yapilamadi (%s).' % hata)
 
-    absDelta = np.abs(sonuc['delta'])
+    absDelta = np.abs(delta)
     a, j = np.unravel_index(np.nanargmin(absDelta), absDelta.shape)
     deltaMm = float(absDelta[a, j])
     adimUm = 1000 * deltaMm / 2
     sonuc.update(alanlar=alanlar, deltaMm=deltaMm, adimUm=adimUm, adimYuvarlak=asagi_yuvarla(adimUm),
-                 kritik='Alan %d %s (%s yonde)' % (alanlar[a], 'T' if j == 0 else 'S', sonuc['yon'][a, j]))
+                 kritik='Alan %d %s (%s yonde)' % (alanlar[a], 'T' if j == 0 else 'S',
+                                                    '+' if delta[a, j] > 0 else '-'))
 
-    yaz('\n%-8s %-4s %10s %10s %12s' % ('Alan', 'T/S', 'MTF(0)', 'Sinir', 'delta [um]'))
+    yaz('\n%-6s %-4s %9s %9s %12s %16s' % ('Alan', 'T/S', 'MTF(0)', 'Sinir', 'delta [um]', 'en iyi konum [um]'))
     for i, f in enumerate(alanlar):
         for jj, ts in enumerate('TS'):
-            d = sonuc['delta'][i, jj]
-            yaz('%-8d %-4s %10.4f %10.4f %12s' % (f, ts, sonuc['m0'][i, jj], sonuc['sinir'][i, jj],
-                                                  ('%+.2f' % (1000 * d)) if np.isfinite(d)
-                                                  else '> %.0f' % (1000 * sonuc['tarama'])))
+            d = delta[i, jj]
+            yaz('%-6d %-4s %9.4f %9.4f %12s %16.1f' % (f, ts, m0[i, jj], sinir[i, jj],
+                                                       ('%+.2f' % (1000 * d)) if np.isfinite(d)
+                                                       else '> %.0f' % (1000 * genis['R']),
+                                                       1000 * tepe[i, jj]))
     yaz('\ndelta (en kucuk) = %.2f um  -> %s' % (1000 * deltaMm, sonuc['kritik']))
     yaz('ADIM = delta / 2 = %.2f um  (yuvarlanmis: %g um)' % (adimUm, sonuc['adimYuvarlak']))
+    ornek = 2000 * genis['R'] / N
+    egimli = [(alanlar[i], 'TS'[jj]) for i in range(len(alanlar)) for jj in range(2)
+              if abs(1000 * tepe[i, jj]) > ornek * 1.5]
+    if egimli:
+        yaz('NOT: Su egrilerin en iyi konumu 0 degil (0\'da egimli): %s. Bu egriler bir yonde '
+            'dogrusal duser ve delta\'yi kucultur.' % ', '.join('F%d %s' % e for e in egimli))
     return sonuc
 
 
@@ -240,8 +282,6 @@ def gecis(x, y, sinir):
     for k in range(1, len(x)):
         if y[k] < sinir <= y[k - 1]:
             return float(x[k - 1] + (sinir - y[k - 1]) * (x[k] - x[k - 1]) / (y[k] - y[k - 1]))
-        if y[k] < sinir and y[k - 1] < sinir:
-            return float(x[k - 1])        # 0'da zaten sinirin altinda (olmamali)
     return None
 
 
@@ -425,7 +465,7 @@ def raporla(sA, sB, ciktiKlasor, nominal, log):
         sayfalarXl.append(('A_Delta', pd.DataFrame({
             'Alan': np.repeat(alanlar, 2), 'TS': ['T', 'S'] * len(alanlar),
             'MTF0': sA['m0'].ravel(), 'Sinir': sA['sinir'].ravel(),
-            'delta_um': 1000 * sA['delta'].ravel()})))
+            'delta_um': 1000 * sA['delta'].ravel(), 'en_iyi_konum_um': 1000 * sA['tepe'].ravel()})))
         renk = zc.lines(len(alanlar))
 
         def cizA(ax, j):
@@ -464,7 +504,6 @@ def raporla(sA, sB, ciktiKlasor, nominal, log):
         cizimler.append(cizB)
         fig, ax = plt.subplots(figsize=(8, 4.5))
         cizB(ax)
-        ax.legend(fontsize=8)
         zc.resim_kaydet(fig, os.path.join(ciktiKlasor, 'kompanzator_B_hareket.png'))
         plt.close(fig)
 
